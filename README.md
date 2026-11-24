@@ -1,6 +1,46 @@
-# 智慧教学管理系统 C++ 核心
+# 智慧教学管理系统
 
 系统按开课实例管理成绩、授课、考勤、作业、答疑、辅导和评教，并提供学生档案、项目绩点和教学活动通知。课程可以在不同学期或教学班重复开设，每个开课实例分别维护任课教师、选课学生和教学记录。
+
+## 浏览器工作台
+
+本项目位于私有仓库。组员需要先获得仓库访问权限，再使用自己的 GitHub 账号克隆。
+
+```sh
+git clone https://github.com/bs5v5922gs-svg/teaching-management-core.git
+cd teaching-management-core
+```
+
+已有本地仓库时，在 `main` 分支执行 `git pull --ff-only origin main`。
+
+准备好 C++17 编译器和 CMake 3.16 或更新版本。在 macOS 或 Linux 终端从项目根目录构建 HTTP 服务。Windows 可使用 WSL 中的 Linux 环境。首次构建 HTTP 目标需要联网下载并核验固定版本的 HTTP 和 JSON 依赖。
+
+```sh
+cmake -S . -B build/http -DTEACHING_BUILD_HTTP=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/http --parallel
+mkdir -p build/web-demo-data
+cp -n data/demo/*.csv build/web-demo-data/
+./build/http/teaching_http build/web-demo-data
+```
+
+保持服务运行，在本机浏览器打开 [教学工作台](http://localhost:8080/)，从顶部切换教师、学生或教务角色。八个模块通过同源 `/api` 读写 `build/web-demo-data` 中的 CSV，重新启动后可继续读取此前保存的记录。按 `Ctrl+C` 停止服务。如果端口被占用，可运行 `./build/http/teaching_http build/web-demo-data 8081`，再打开 [备用端口](http://localhost:8081/)。
+
+服务只监听 `127.0.0.1`。角色切换用于本机演示，通过 `X-Teaching-Actor` 请求头传递身份，例如 `teacher:T001`。服务核验业务范围和人员编号；角色模拟不提供登录认证。
+
+### 组内验收
+
+以下初始结果以首次复制的演示数据为准。各组员的操作保存在自己启动服务时指定的数据目录。
+
+| 模块 | 操作与预期结果 |
+| --- | --- |
+| 课程与开课 | 用教师 `T001` 打开 `CS101-2026A`，查看 3 名任课教师和 70 名选课学生；顶部搜索「数据结构」可找到课程。 |
+| 成绩与总评 | 精确查询 `92.75` 应找到 `S003` 和 `S004`。给 `S007` 录入总评，再切到总评榜确认更新。 |
+| 授课与考勤 | 打开课次 `A-L01`，给 `S001` 登记出勤；切到 `S001` 的个人考勤核对。 |
+| 作业与批改 | 用 `T001` 在 A 班布置一个使用新编号的作业，用 `S001` 提交，再切回 `T001` 批改；核对成绩表中的平时分。 |
+| 学生档案 | 用 `ADM001` 查看项目绩点榜，初始数据中 `S001` 的项目绩点为 `3.60`。违纪等级榜从教务视角进入。 |
+| 答疑与辅导 | 用 `S001` 在 A 班发起提问，切到 `T001` 答复；以教师身份登记辅导，再切回学生查看纪要。 |
+| 教师评教 | 用 `S001` 更新对 `T001` 的评教，分值使用 1–100 的整数；用 `ADM001` 按 A 班核对样本量与平均分。 |
+| 教学通知 | 用 `ADM001` 预览并发给 A 班教师和学生，受众应为 3 名教师和 70 名学生；用 `S001` 打开正文，再回教务端核对已读时间。 |
 
 ## 编译
 
@@ -130,14 +170,14 @@ cp data/demo/*.csv "$demo/"
 ./build/teaching "$demo" evaluation-details ADM001 --offering CS101-2026A
 ./build/teaching "$demo" evaluation-rank ADM001 --offering CS101-2026A
 ./build/teaching "$demo" evaluation-rank ADM001 --course CS101
-./build/teaching "$demo" evaluation-record CS101-2026A T001 S001 4 "希望增加习题讲解"
+./build/teaching "$demo" evaluation-record CS101-2026A T001 S001 80 "希望增加习题讲解"
 ./build/teaching "$demo" teachers-by-course CS101
 ./build/teaching "$demo" students-by-course
 ```
 
-- 已选课学生可对本班每位任课教师给出 1 至 5 分的整数评分，可选填评语。重复提交按开课编号、教师工号和学号更新原记录，保存北京时间。
+- 已选课学生可对本班每位任课教师给出 1 至 100 分的整数评分，可选填评语。重复提交按开课编号、教师工号和学号更新原记录，保存北京时间。旧 5 分制 CSV 读取时乘以 20，首次更新时原子保存为带有 `score_scale=100` 的格式。
 - 学生查询自己提交的评价，教师查询本人平均分及评价数。教务使用授权工号查询明细和排名。
-- 课程汇总时每条评价等权。演示教师 `T001` 在 `CS101` 的两个班收到 5、4、2 分，更新前课程平均分为 `3.67`。有一条评价即可入榜；平均分四舍五入到两位小数，相同则并列，组内按工号升序。无评价教师在榜尾单列。
+- 课程汇总时每条评价等权。演示教师 `T001` 在 `CS101` 的两个班的旧记录换算为 100、80、40 分，更新前课程平均分为 `73.33`。有一条评价即可入榜，平均分保留两位小数，同分并列且组内按工号升序。无评价教师在榜尾单列。
 - 课程名单按课程编号、开课编号、人员编号升序输出，保留不同教学班中的人员记录。可选传入课程编号做筛选。
 
 ### 教学活动通知
@@ -179,7 +219,7 @@ cp data/demo/*.csv "$demo/"
 | `student_records.csv` | `record_id,student_id,kind,date,title,description,offering_id,severity,recorded_by` |
 | `questions.csv` | `question_id,offering_id,student_id,title,body,submitted_at,answer_teacher_id,answer_body,answer_updated_at` |
 | `tutoring.csv` | `tutoring_id,offering_id,teacher_id,date,topic,summary,student_id` |
-| `teacher_evaluations.csv` | `offering_id,teacher_id,student_id,score,comment,updated_at` |
+| `teacher_evaluations.csv` | `offering_id,teacher_id,student_id,score,comment,updated_at,score_scale`，兼容无 `score_scale` 列的旧 5 分制表 |
 | `notification_contacts.csv` | `role,person_id,email` |
 | `notifications.csv` | `notification_id,publisher_id,publishing_unit,title,body,published_at,offering_id,audience,recipient_role,recipient_id,email,read_at` |
 

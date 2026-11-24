@@ -1,7 +1,6 @@
 #include "teaching/csv_store.hpp"
+#include "beijing_time.hpp"
 
-#include <chrono>
-#include <ctime>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -473,20 +472,6 @@ void printPeopleByCourse(const CsvStore& store, bool teachers, int argc, char* a
                   << offering.id << '\t' << offering.term << '\t' << offering.section << '\t'
                   << row.person.id << '\t' << row.person.name << '\n';
     }
-}
-
-std::string beijingTimeNow() {
-    using namespace std::chrono;
-    // 统一按 UTC+08:00 格式化，避免操作系统本地时区影响迟交判断。
-    const auto beijing = time_point_cast<seconds>(system_clock::now() + hours(8));
-    const auto timestamp = system_clock::to_time_t(beijing);
-    std::tm date{};
-    char output[20]{};
-    if (::gmtime_r(&timestamp, &date) == nullptr ||
-        std::strftime(output, sizeof(output), "%Y-%m-%d %H:%M:%S", &date) != 19) {
-        throw std::runtime_error("could not format Beijing timestamp");
-    }
-    return output;
 }
 
 NotificationTarget parseNoticeTarget(int argc, char* argv[], int first) {

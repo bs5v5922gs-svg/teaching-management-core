@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -337,6 +338,7 @@ struct StudentHomeworkRow {
 struct ProjectGpa {
     std::optional<int> hundredths;
     std::vector<std::string> missing_credit_courses;
+    std::optional<std::int64_t> credits_hundredths;
 };
 
 struct GpaRankRow {
@@ -378,6 +380,8 @@ public:
     const Person& student(const std::string& id) const;
     const Course& course(const std::string& id) const;
     const Offering& offering(const std::string& id) const;
+    const std::vector<Offering>& offerings() const { return data_.offerings; }
+    const Person& profileStaff(const std::string& id) const;
     std::vector<Offering> offeringsForTeacher(const std::string& teacher_id) const;
     std::vector<Offering> offeringsForStudent(const std::string& student_id) const;
     std::vector<Offering> offeringsForCourse(const std::string& course_id) const;
@@ -386,6 +390,7 @@ public:
     // 要求学生已选课。尚无成绩记录时返回空值。
     std::optional<Grade> gradeForStudent(const std::string& offering_id,
                                          const std::string& student_id) const;
+    bool homeworkManagesRegular(const std::string& offering_id, const std::string& student_id) const;
 
     // 按教师姓名、学生姓名或课程名称匹配非空子串，区分大小写。
     SearchResult search(std::string_view keyword) const;
@@ -466,6 +471,7 @@ public:
     NotificationPreview previewNotification(const std::string& staff_id, const NotificationTarget& target) const;
     Notification publishNotification(NotificationMessage message);
     const Notification& notificationForStaff(const std::string& staff_id, const std::string& id) const;
+    std::vector<NotificationMessage> notificationsPublishedBy(const std::string& staff_id) const;
     std::vector<NotificationInboxRow> notificationInbox(
         const NotificationRecipient& recipient, std::optional<bool> read = std::nullopt) const;
     NotificationReceipt notificationMailPreview(const std::string& id, const NotificationRecipient& recipient) const;

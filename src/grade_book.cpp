@@ -451,6 +451,10 @@ const Offering& GradeBook::offering(const std::string& id) const {
     return requireId(data_.offerings, id, "offering");
 }
 
+const Person& GradeBook::profileStaff(const std::string& id) const {
+    return requireId(data_.profile_staff, id, "profile staff");
+}
+
 std::vector<Offering> GradeBook::offeringsForTeacher(const std::string& teacher_id) const {
     teacher(teacher_id);
     std::vector<Offering> matches;
@@ -501,6 +505,10 @@ std::optional<Grade> GradeBook::gradeForStudent(const std::string& offering_id,
     requireEnrollment(offering_id, student_id);
     const auto position = findByKey(data_.grades, std::tie(offering_id, student_id), student_key);
     return position == data_.grades.end() ? std::nullopt : std::optional<Grade>(*position);
+}
+
+bool GradeBook::homeworkManagesRegular(const std::string& offering_id, const std::string& student_id) const {
+    return homeworkAverage(offering_id, student_id).has_value();
 }
 
 SearchResult GradeBook::search(std::string_view keyword) const {
@@ -966,6 +974,7 @@ std::vector<GpaRankRow> GradeBook::buildGpaRows(const std::vector<Person>& stude
         // 缺少任一门有效课程学分时，保留缺项说明，避免输出部分绩点。
         if (total_credits > 0 && gpa.missing_credit_courses.empty()) {
             gpa.hundredths = roundedAverage(weighted_points, total_credits);
+            gpa.credits_hundredths = total_credits;
         }
         rows.push_back({student, std::move(gpa), std::nullopt});
     }
@@ -1218,10 +1227,19 @@ void GradeBook::validateTutoring(TutoringSession& row) const {
 }
 
 int parseTeacherEvaluationScore(std::string_view value) {
-    if (value.size() != 1 || value.front() < '1' || value.front() > '5') {
-        throw std::invalid_argument("evaluation score must be an integer from 1 to 5");
+    if (!value.empty() && value.size() <= 3) {
+        int score = 0;
+        for (const char digit : value) {
+            if (digit < '0' || digit > '9') {
+                throw std::invalid_argument("evaluation score must be an integer from 1 to 100");
+            }
+            score = score * 10 + digit - '0';
+        }
+        if (score >= 1 && score <= 100) {
+            return score;
+        }
     }
-    return value.front() - '0';
+    throw std::invalid_argument("evaluation score must be an integer from 1 to 100");
 }
 
 TeacherEvaluation GradeBook::recordTeacherEvaluation(TeacherEvaluation row) {
@@ -1372,8 +1390,8 @@ std::vector<CoursePersonRow> GradeBook::studentsByCourse(const std::optional<std
 void GradeBook::validateTeacherEvaluation(const TeacherEvaluation& row) const {
     requireEnrollment(row.offering_id, row.student_id);
     requireAssignment(row.offering_id, row.teacher_id);
-    if (row.score < 1 || row.score > 5) {
-        throw std::invalid_argument("evaluation score must be an integer from 1 to 5");
+    if (row.score < 1 || row.score > 100) {
+        throw std::invalid_argument("evaluation score must be an integer from 1 to 100");
     }
     validateTimestamp(row.updated_at, true, "evaluation time");
 }
@@ -1442,6 +1460,23 @@ Notification GradeBook::publishNotification(NotificationMessage message) {
 const Notification& GradeBook::notificationForStaff(const std::string& staff_id, const std::string& id) const {
     requireProfileStaff(staff_id, "notifications");
     return requireId(data_.notifications, id, "notification", notification_key);
+}
+
+std::vector<NotificationMessage> GradeBook::notificationsPublishedBy(const std::string& staff_id) const {
+    requireProfileStaff(staff_id, "notifications");
+    std::vector<NotificationMessage> messages;
+    for (const auto& notice : data_.notifications) {
+        if (notice.message.publisher_id == staff_id) {
+            messages.push_back(notice.message);
+        }
+    }
+    detail::mergeSort(messages, [](const NotificationMessage& left, const NotificationMessage& right) {
+        if (left.published_at != right.published_at) {
+            return left.published_at > right.published_at;
+        }
+        return left.id < right.id;
+    });
+    return messages;
 }
 
 std::vector<NotificationInboxRow> GradeBook::notificationInbox(

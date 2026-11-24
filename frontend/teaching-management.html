@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>智慧教学管理系统</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.17"
+          integrity="sha384-LkHktCFpS+fBoOMK5nyyLPSepq0+mMDcyFbRwtjdRhniESKQr2zHISLMBizGu6zt"
+          crossorigin="anonymous" defer></script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc; --surface: #fff; --muted: #f1f4f7; --ink: #18181b; --dim: #52525b;
+      --line: #dfe3e9; --strong-line: #a2aab7; --blue: #2563eb; --selection: #edf3ff;
+      --green: #059669; --amber: #d97706; --rose: #e11d48;
+      --green-text: #047857; --amber-text: #92400e; --rose-text: #be123c;
+      --header: 62px; --nav: 215px;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #09090b; --surface: #18181b; --muted: #222226; --ink: #f4f4f5; --dim: #a1a1aa;
+        --line: #303038; --strong-line: #666673; --selection: #182640;
+        --green-text: #6ee7b7; --amber-text: #fcd38a; --rose-text: #fda4af;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans); }
+    h1, h2, h3, p { margin: 0; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: .55; }
+    button, input, textarea, select { min-width: 0; }
+    button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible,
+    [tabindex]:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--blue); outline-offset: 2px;
+    }
+    a { color: inherit; text-underline-offset: 3px; }
+    .mono, .font-mono, table, input[type=date], input[type=datetime-local], input[inputmode=decimal],
+    input[inputmode=numeric], option { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+    .skip { position: fixed; left: 12px; top: -50px; z-index: 50; background: var(--surface); padding: 8px; }
+    .skip:focus { top: 8px; }
+    .app { --side: var(--nav); }
+    .app[data-collapsed=true] { --side: 66px; }
+    .top {
+      position: fixed; inset: 0 0 auto; height: var(--header); z-index: 10;
+      display: grid; grid-template-columns: var(--nav) minmax(110px, 420px) minmax(0, 1fr);
+      align-items: center; gap: 22px; background: var(--surface); border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; padding-left: 19px; white-space: nowrap; font-weight: 720; }
+    .brand-mark { display: grid; place-items: center; width: 34px; height: 28px; background: var(--ink); color: var(--surface); font: 700 11px var(--mono); }
+    .search { position: relative; min-width: 0; }
+    .search input { width: 100%; padding-right: 56px; }
+    .keycap { position: absolute; right: 8px; top: 7px; font-size: 11px; color: var(--dim); padding: 1px 5px; border: 1px solid var(--line); pointer-events: none; }
+    .top-right { display: flex; justify-content: flex-end; align-items: center; gap: 18px; padding-right: 22px; }
+    .persona { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .persona > span { font-size: 12px; color: var(--dim); }
+    .persona select { max-width: 245px; }
+    .connection { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--dim); font-size: 12px; }
+    .dot { width: 6px; height: 6px; background: var(--strong-line); border-radius: 50%; }
+    .connection[data-state=offline] .dot { background: var(--rose); }
+    .search-results {
+      position: absolute; top: calc(100% + 8px); left: 0; width: max(100%, min(365px, 89vw));
+      max-height: min(420px, 65vh); overflow: auto; overscroll-behavior: contain;
+      background: var(--surface); border: 1px solid var(--strong-line);
+    }
+    .search-group { display: block; margin: 0; border-top: 1px solid var(--line); padding: 7px 11px; color: var(--dim); font-size: 11px; }
+    .search-group:first-child { border-top: 0; }
+    .search-result { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 11px; background: transparent; border: 0; text-align: left; }
+    .search-result:hover, .search-result:focus-visible { background: var(--selection); }
+    mark { background: var(--selection); color: var(--ink); text-decoration: underline; text-decoration-color: var(--blue); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+    .sidebar {
+      position: fixed; z-index: 9; top: var(--header); bottom: 0; left: 0; width: var(--side);
+      display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--line);
+    }
+    .sidebar-head { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 0 13px; }
+    .sidebar-head span { color: var(--dim); font-size: 12px; padding-left: 6px; white-space: nowrap; }
+    .nav-list { display: grid; align-content: start; gap: 2px; padding: 0 8px 10px; overflow-y: auto; }
+    .nav-button { width: 100%; display: block; text-align: left; background: transparent; border: 0; border-left: 2px solid transparent; padding: 9px 10px; white-space: nowrap; }
+    .nav-button:hover { background: var(--muted); }
+    .nav-button[aria-current=page] { background: var(--selection); border-left-color: var(--blue); font-weight: 680; }
+    .nav-short { display: none; }
+    .app[data-collapsed=true] .nav-full, .app[data-collapsed=true] .sidebar-head span { display: none; }
+    .app[data-collapsed=true] .nav-short { display: inline; }
+    .app[data-collapsed=true] .sidebar-head { justify-content: center; }
+    .app[data-collapsed=true] .nav-button { text-align: center; padding-inline: 2px 4px; }
+    .sidebar-foot { margin-top: auto; padding: 10px 17px; color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); white-space: nowrap; }
+    .app[data-collapsed=true] .sidebar-foot { padding-inline: 0; text-align: center; }
+    main { margin-left: var(--side); min-width: 0; min-height: 100vh; padding: calc(var(--header) + 25px) clamp(15px, 3.1vw, 48px) 32px; }
+    .workspace { max-width: 1560px; margin: 0 auto; }
+    .view-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 0 0 15px; border-bottom: 1px solid var(--strong-line); }
+    .view-head h1 { font-weight: 730; font-size: clamp(24px, 3.3vw, 31px); line-height: 1.15; letter-spacing: -.035em; }
+    .view-head p { color: var(--dim); font-size: 12px; margin-top: 7px; }
+    .view-controls, .tools, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+    .scope label { color: var(--dim); font-size: 12px; white-space: nowrap; }
+    .scope input { width: 155px; }
+    .scope .field-error { flex-basis: 100%; }
+    .section-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; padding-bottom: 8px; }
+    .section-title h2 { font-size: 15px; font-weight: 700; }
+    .section { margin-top: 20px; min-width: 0; }
+    .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .section > .columns { margin-top: 9px; }
+    .hint, .muted { color: var(--dim); }
+    .hint { font-size: 12px; }
+    .strip { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 25px; row-gap: 8px; border: 1px solid var(--line); background: var(--surface); padding: 10px 12px; }
+    .strip .label { font-size: 12px; color: var(--dim); margin-right: 6px; }
+    .btn, .field-control {
+      min-height: 34px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface);
+      padding: 5px 9px; line-height: 1.45;
+    }
+    .field-control::placeholder { color: var(--dim); }
+    .field-control:hover, .btn:hover:not(:disabled) { border-color: var(--strong-line); }
+    .btn { white-space: nowrap; font-size: 13px; font-weight: 560; }
+    .btn:hover:not(:disabled) { background: var(--muted); }
+    .btn-strong { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+    .btn-strong:hover:not(:disabled) { background: var(--dim); border-color: var(--dim); }
+    .btn-small { min-height: 26px; padding: 3px 7px; font-size: 12px; }
+    .btn[aria-pressed=true] { background: var(--selection); border-color: var(--blue); }
+    .toggle { padding: 0 8px; font-family: var(--mono); }
+    .t-scroll { max-height: min(54vh, 570px); overflow: auto; border: 1px solid var(--line); background: var(--surface); }
+    table { border-collapse: separate; border-spacing: 0; width: 100%; text-align: left; font-size: 12px; }
+    th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; height: 33px; }
+    th { position: sticky; top: 0; z-index: 1; background: var(--muted); font-weight: 680; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: color-mix(in srgb, var(--muted) 53%, var(--surface)); }
+    th.num, td.num { text-align: right; }
+    td.wrap { white-space: normal; min-width: 135px; overflow-wrap: anywhere; }
+    .row-count { padding-top: 5px; text-align: right; color: var(--dim); font-size: 11px; }
+    .empty { background: var(--surface); border: 1px solid var(--line); padding: 23px 16px; }
+    .empty h2 { font-size: 15px; margin: 0 0 4px; }
+    .empty .btn { margin-top: 11px; }
+    .empty .hint { overflow-wrap: anywhere; }
+    .empty.offline { border-top: 2px solid var(--strong-line); }
+    .semantic { display: inline-flex; align-items: center; gap: 6px; }
+    .semantic.ok { color: var(--green-text); } .semantic.ok .dot { background: var(--green); }
+    .semantic.warn { color: var(--amber-text); } .semantic.warn .dot { background: var(--amber); }
+    .semantic.bad { color: var(--rose-text); } .semantic.bad .dot { background: var(--rose); }
+    .error { color: var(--rose-text); }
+    .toast { position: fixed; z-index: 21; top: calc(var(--header) + 9px); right: 16px; max-width: min(520px, calc(100vw - 32px)); background: #242428; color: #f4f4f5; border: 1px solid #49494e; padding: 9px 11px; display: flex; align-items: start; gap: 14px; }
+    .toast button { background: transparent; border: 0; color: inherit; padding: 0 3px; }
+    dialog { padding: 0; margin: auto; border: 1px solid var(--strong-line); color: var(--ink); background: var(--surface); width: min(550px, calc(100% - 24px)); max-height: 88dvh; }
+    dialog::backdrop { background: rgba(12, 15, 19, .54); }
+    .dialog-head, .form-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+    .dialog-head h2 { font-size: 16px; font-weight: 700; }
+    .dialog-body { padding: 14px 16px; }
+    .form { display: grid; gap: 11px; }
+    .form-actions { border: 0; border-top: 1px solid var(--line); padding: 11px 0 0; margin-top: 3px; justify-content: flex-end; }
+    .field { display: grid; gap: 3px; font-size: 13px; min-width: 0; }
+    .field label, legend { font-weight: 620; }
+    .field textarea { resize: vertical; min-height: 82px; }
+    .field-error, .form-error { color: var(--rose-text); font-size: 12px; }
+    .field-error:empty, .form-error:empty { display: none; }
+    .field-control[aria-invalid=true] { border-color: var(--rose); }
+    fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); padding: 6px 9px 9px; }
+    .check-list { display: grid; gap: 3px; max-height: 148px; overflow: auto; }
+    .check-list label { display: flex; gap: 7px; align-items: center; font-weight: 400; }
+    input[type=checkbox] { accent-color: var(--blue); }
+    .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .detail { display: grid; grid-template-columns: minmax(75px, auto) 1fr; gap: 5px 12px; margin: 0; }
+    .detail dt { color: var(--dim); } .detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    .detail-body { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); }
+    .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .inline-form .field-error { flex-basis: 100%; }
+    .w-short { width: 96px; }
+    .form-panel { border: 1px solid var(--line); background: var(--surface); padding: 12px; max-width: 670px; }
+    .desktop-only { display: inline; }
+    @media (max-width: 1000px) {
+      .top { gap: 12px; grid-template-columns: 185px minmax(105px, 1fr) auto; }
+      .top-right { gap: 10px; padding-right: 12px; }
+      .persona select { max-width: 170px; }
+      .desktop-only { display: none; }
+      .columns { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      :root { --header: 97px; --nav: 155px; }
+      .app { --side: 66px; }
+      .app[data-collapsed=false] { --side: var(--nav); }
+      .top { grid-template-columns: 1fr auto; grid-template-rows: 47px 40px; gap: 0; padding-inline: 10px; align-content: center; }
+      .top-right { padding-right: 0; grid-column: 2; grid-row: 1; }
+      .brand { padding-left: 0; font-size: 12px; gap: 6px; }
+      .brand-mark { width: 29px; }
+      .search { grid-column: 1 / -1; grid-row: 2; }
+      .persona select { max-width: 42vw; min-height: 30px; font-size: 12px; }
+      #connection-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      main { padding-inline: 10px; }
+      .view-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .scope input { width: min(154px, 44vw); }
+      .nav-button { font-size: 12px; }
+      .sidebar-foot { font-size: 11px; }
+      th, td { padding-inline: 7px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳至主内容</a>
+  <div class="app" id="app" data-collapsed="false">
+    <header class="top">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">STM</span><span>智慧教学管理系统</span></div>
+      <div class="search" id="search-box">
+        <input id="search" class="field-control" type="search" aria-label="全局检索教师、学生及课程"
+               aria-controls="search-results" aria-expanded="false" autocomplete="off" placeholder="检索教师、学生、课程">
+        <kbd class="keycap mono" aria-hidden="true">/</kbd>
+        <div class="search-results" id="search-results" role="region" aria-label="检索结果" hidden></div>
+      </div>
+      <div class="top-right">
+        <span class="connection" id="connection" data-state="pending" role="status">
+          <span class="dot" aria-hidden="true"></span><span id="connection-text">等待 API</span>
+        </span>
+        <label class="persona"><span class="desktop-only">角色模拟器</span>
+          <select id="persona" class="field-control" aria-label="角色模拟器">
+            <optgroup label="教师">
+              <option value="T001">[T001] 陈静</option>
+              <option value="T002">[T002] 张宁</option>
+            </optgroup>
+            <optgroup label="学生">
+              <option value="S001">[S001] 李明</option>
+              <option value="S002">[S002] 王雨</option>
+            </optgroup>
+            <optgroup label="教务">
+              <option value="ADM001">[ADM001] 教务演示员</option>
+            </optgroup>
+          </select>
+        </label>
+      </div>
+    </header>
+    <aside class="sidebar">
+      <div class="sidebar-head"><span>教务工作台</span><button type="button" id="collapse" class="btn toggle mono" aria-controls="navigation" aria-expanded="true" aria-label="折叠侧边栏">«</button></div>
+      <nav id="navigation" class="nav-list" aria-label="业务模块"></nav>
+      <div class="sidebar-foot" id="role-label"></div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div class="workspace">
+        <header id="view-head" class="view-head"></header>
+        <div id="content" aria-busy="true"></div>
+      </div>
+    </main>
+  </div>
+  <div id="toast" class="toast" hidden>
+    <span id="toast-message" role="status" aria-live="polite"></span>
+    <button id="toast-close" type="button" aria-label="关闭提示">×</button>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="dialog-head"><h2 id="dialog-title"></h2><button id="dialog-close" class="btn btn-small" type="button" aria-label="关闭对话框">×</button></header>
+    <div class="dialog-body" id="dialog-body"></div>
+  </dialog>
+  <script type="module">
+    // 接口使用 snake_case JSON。列表可直接返回数组，也可包装为 {data: ...} 或具名列表。
+    // GET /offerings 按 teacher_id / student_id 限定开课列表。未提供该接口时可按编号打开开课。
+    // GET /students/:id/grades 支持 offering_id。开课详情提供 teachers 或 teacher_ids。
+    // 学生答疑和辅导 GET 使用 student_id；辅导 POST 用 offering_id 查询参数标明教学班。
+    // 可选 GET /evaluations?student_id&offering_id 和 GET /notifications?staff_id 提供历史列表。
+    // 通知 audience 使用 teachers / students / both。附件提交 kind 使用 file-ref，后端可映射为核心的 file。
+    // C++ 本机服务通过 X-Teaching-Actor 接收模拟角色。请由服务首页打开，以同源方式访问 API。
+    // 角色模拟仅供本机演示，正式服务应使用独立的登录与身份校验。
+    const API_BASE = "http://localhost:8080/api";
+    const apiEndpoint = location.protocol === "http:" && ["localhost", "127.0.0.1"].includes(location.hostname)
+      ? new URL("/api", location.origin).href : API_BASE;
+    const OFFLINE = `后端服务未连接 (${new URL(apiEndpoint).origin})，请启动后端 API 服务后重试`;
+
+    class ApiError extends Error {
+      constructor(message, { status = 0, fields = {}, offline = false } = {}) {
+        super(message);
+        this.name = "ApiError";
+        this.status = status;
+        this.fields = fields;
+        this.offline = offline;
+      }
+    }
+
+    const encode = value => encodeURIComponent(value);
+    const ApiClient = {
+      async request(method, path, { query = {}, body, signal } = {}) {
+        const url = new URL(apiEndpoint + path);
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
+        }
+        const headers = { Accept: "application/json", "X-Teaching-Actor": `${state.actor.role}:${state.actor.id}` };
+        const options = { method, headers, signal, credentials: "same-origin" };
+        if (body !== undefined) {
+          headers["Content-Type"] = "application/json";
+          options.body = JSON.stringify(body);
+        }
+        let response;
+        let text;
+        try {
+          response = await fetch(url, options);
+          text = response.status === 204 ? "" : await response.text();
+        } catch (error) {
+          if (error.name === "AbortError" || signal?.aborted) throw error;
+          setConnection("offline");
+          throw new ApiError(OFFLINE, { offline: true });
+        }
+        if (signal?.aborted) throw signal.reason;
+        setConnection("online");
+        let payload = null;
+        if (text.trim()) {
+          try { payload = JSON.parse(text); }
+          catch {
+            throw new ApiError(response.ok ? "API 响应不是有效 JSON。" : `请求失败（HTTP ${response.status}）。`,
+              { status: response.status });
+          }
+        }
+        if (!response.ok) {
+          const error = payload?.error;
+          const details = payload?.field_errors ?? payload?.errors ?? payload?.details ?? error?.fields ?? {};
+          const fields = Array.isArray(details)
+            ? Object.fromEntries(details.filter(item => item?.field).map(item => [item.field, item.message]))
+            : details && typeof details === "object" ? details : {};
+          const message = payload?.message ?? error?.message ?? (typeof error === "string" ? error : null);
+          throw new ApiError(typeof message === "string" ? message : `请求失败（HTTP ${response.status}）。`,
+            { status: response.status, fields });
+        }
+        return payload && typeof payload === "object" && "data" in payload ? payload.data : payload;
+      },
+      get(path, query, signal) { return this.request("GET", path, { query, signal }); },
+      post(path, body, query) { return this.request("POST", path, { body, query }); },
+      course(id, signal) { return this.get(`/courses/${encode(id)}`, {}, signal); },
+      offering(id, signal) { return this.get(`/offerings/${encode(id)}`, {}, signal); },
+      teacher(id, signal) { return this.get(`/teachers/${encode(id)}`, {}, signal); },
+      student(id, signal) { return this.get(`/students/${encode(id)}`, {}, signal); },
+      search(keyword, signal) { return this.get("/search", { keyword }, signal); },
+      offerings(actor, signal) {
+        const filter = { teacher: { teacher_id: actor.id }, student: { student_id: actor.id }, admin: { staff_id: actor.id } };
+        return this.get("/offerings", filter[actor.role], signal);
+      },
+      roster(id, signal) { return this.get(`/offerings/${encode(id)}/roster`, {}, signal); },
+      rank(id, signal) { return this.get(`/offerings/${encode(id)}/rank`, {}, signal); },
+      scoreQuery(id, total, signal) { return this.get(`/offerings/${encode(id)}/score-query`, { total }, signal); },
+      grades(id, body) { return this.post(`/offerings/${encode(id)}/grades`, body); },
+      studentGrades(id, offering_id, signal) { return this.get(`/students/${encode(id)}/grades`, { offering_id }, signal); },
+      lessons(id, signal) { return this.get(`/offerings/${encode(id)}/lessons`, {}, signal); },
+      createLesson(id, body) { return this.post(`/offerings/${encode(id)}/lessons`, body); },
+      lessonAttendance(id, signal) { return this.get(`/lessons/${encode(id)}/attendance`, {}, signal); },
+      attendance(body) { return this.post("/attendance", body); },
+      studentAttendance(id, signal) { return this.get(`/students/${encode(id)}/attendance`, {}, signal); },
+      homeworks(id, signal) { return this.get(`/offerings/${encode(id)}/homeworks`, {}, signal); },
+      createHomework(id, body) { return this.post(`/offerings/${encode(id)}/homeworks`, body); },
+      submissions(id, signal) { return this.get(`/homeworks/${encode(id)}/submissions`, {}, signal); },
+      submit(id, body) { return this.post(`/homeworks/${encode(id)}/submit`, body); },
+      review(id, body) { return this.post(`/homeworks/${encode(id)}/review`, body); },
+      studentHomeworks(id, signal) { return this.get(`/students/${encode(id)}/homeworks`, {}, signal); },
+      profile(id, staff_id, signal) { return this.get(`/students/${encode(id)}/profile`, { staff_id }, signal); },
+      profileRecord(body) { return this.post("/profile-records", body); },
+      gpaRank(offering_id, signal) { return this.get("/gpa-rank", { offering_id }, signal); },
+      adverseRank(staff_id, offering_id, signal) { return this.get("/adverse-rank", { staff_id, offering_id }, signal); },
+      questions(query, signal) { return this.get("/questions", query, signal); },
+      ask(body) { return this.post("/questions", body); },
+      answer(id, body) { return this.post(`/questions/${encode(id)}/answer`, body); },
+      tutoring(query, signal) { return this.get("/tutoring", query, signal); },
+      createTutoring(offering_id, body) { return this.post("/tutoring", body, { offering_id }); },
+      evaluation(body) { return this.post("/evaluations", body); },
+      evaluations(student_id, offering_id, signal) { return this.get("/evaluations", { student_id, offering_id }, signal); },
+      evaluationRank(staff_id, scope_kind, scope_id, signal) {
+        return this.get("/evaluations/rank", { staff_id, scope_kind, scope_id }, signal);
+      },
+      previewNotice(body, signal) { return this.request("POST", "/notifications/preview", { body, signal }); },
+      publishNotice(body) { return this.post("/notifications/publish", body); },
+      inbox(role, person_id, status, signal) { return this.get("/notifications/inbox", { role, person_id, status }, signal); },
+      openNotice(id, body) { return this.post(`/notifications/${encode(id)}/open`, body); },
+      deliveries(id, staff_id, signal) { return this.get(`/notifications/${encode(id)}/deliveries`, { staff_id }, signal); },
+      publishedNotices(staff_id, signal) { return this.get("/notifications", { staff_id }, signal); }
+    };
+
+    const modules = [
+      { id: "courses", name: "课程与开课", short: "课程", roles: ["teacher", "student", "admin"], help: "课程信息、教学班与开课成员" },
+      { id: "grades", name: "成绩与总评排榜", short: "成绩", roles: ["teacher", "student"], help: "平时分、总评与精确分数查询" },
+      { id: "lessons", name: "授课与考勤", short: "考勤", roles: ["teacher", "student"], help: "授课课次与出勤记录" },
+      { id: "homework", name: "作业与批改", short: "作业", roles: ["teacher", "student"], help: "作业布置、提交与批改" },
+      { id: "profiles", name: "学生档案与排名", short: "档案", roles: ["student", "admin"], help: "成长记录、项目绩点与违纪记录" },
+      { id: "support", name: "答疑与课外辅导", short: "答疑", roles: ["teacher", "student"], help: "教学班提问、答复与参与记录" },
+      { id: "evaluations", name: "教师评教", short: "评教", roles: ["student", "admin"], help: "提交评价与教师评教汇总" },
+      { id: "notices", name: "教学通知", short: "通知", roles: ["teacher", "student", "admin"], help: "站内通知与模拟邮件递送" }
+    ];
+    const byId = id => document.getElementById(id);
+    const state = {
+      actor: { id: "T001", role: "teacher" }, view: "courses", offering: "", availability: null,
+      options: {}, controller: null, revision: 0, noticeId: "",
+      lesson: "", homework: "", activeProfile: "", offeringIds: null, attendancePending: new Set()
+    };
+    const labels = { teacher: "教师", student: "学生", admin: "教务", staff: "教务" };
+    const attendanceLabels = {
+      present: ["出勤", "ok"], late: ["迟到", "warn"], absent: ["缺席", "bad"], excused: ["请假", ""]
+    };
+    const profileKinds = { award: "获奖", competition: "竞赛", exchange: "学术交流", adverse: "不良记录" };
+    const severityWords = { mild: ["轻微", ""], moderate: ["一般", "warn"], severe: ["严重", "bad"] };
+    const rankReasons = { missing_credits: "缺少课程学分", no_grades: "无总评", no_total: "无总评" };
+    const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+    const idText = value => `<span class="mono tabular-nums">${esc(value ?? "—")}</span>`;
+    const str = value => esc(value ?? "—");
+    const fixed = (value, precision = 2) =>
+      value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+        ? Number(value).toFixed(precision) : "—";
+    const array = (value, ...keys) => {
+      if (Array.isArray(value)) return value;
+      for (const key of [...keys, "items", "rows", "results"]) if (Array.isArray(value?.[key])) return value[key];
+      return [];
+    };
+    const value = (row, ...keys) => {
+      for (const key of keys) if (row?.[key] !== null && row?.[key] !== undefined) return row[key];
+      return undefined;
+    };
+    const studentId = row => value(row, "student_id", "id") ?? value(row?.student, "student_id", "id");
+    const studentName = row => value(row, "student_name", "name") ?? row?.student?.name;
+    const teacherId = row => typeof row === "string" ? row : value(row, "teacher_id", "id") ?? row?.teacher?.teacher_id;
+    const teacherName = row => value(row, "teacher_name", "name") ?? row?.teacher?.name;
+    const offeringId = row => value(row, "offering_id", "id");
+    const score = (row, field) => value(row, field, `${field}_score`) ?? value(row?.grade, field, `${field}_score`);
+    const unimplemented = error => error instanceof ApiError && [404, 405, 501].includes(error.status);
+    const positiveText = text => `<span class="semantic ok"><span class="dot" aria-hidden="true"></span>${esc(text)}</span>`;
+    function semantic(spec, fallback = "未登记") {
+      return spec
+        ? `<span class="semantic ${spec[1]}">${spec[1] ? '<span class="dot" aria-hidden="true"></span>' : ''}${esc(spec[0])}</span>`
+        : str(fallback);
+    }
+
+    let toastTimer;
+    function toast(message) {
+      byId("toast-message").textContent = message;
+      byId("toast").hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { byId("toast").hidden = true; }, 6200);
+    }
+    function setConnection(status) {
+      if (state.availability === status) return;
+      state.availability = status;
+      byId("connection").dataset.state = status;
+      byId("connection-text").textContent = status === "online" ? "API 已连接" : "API 未连接";
+      byId("connection").title = byId("connection-text").textContent;
+      if (status === "offline") toast(OFFLINE);
+      if (status === "online" && byId("toast-message").textContent === OFFLINE) byId("toast").hidden = true;
+    }
+
+    const button = (label, attrs = "", style = "") =>
+      `<button type="button" class="btn ${style}" ${attrs}>${esc(label)}</button>`;
+    const action = (label, key, index, style = "btn-small") =>
+      button(label, `data-action="${key}"${index === undefined ? "" : ` data-index="${index}"`}`, style);
+    const toolChoice = (label, name, key, current) =>
+      button(label, `data-filter="${name}" data-key="${esc(key)}" aria-pressed="${key === current}"`, "btn-small");
+    const segment = (name, choices, selected) =>
+      `<div class="tools" role="group" aria-label="筛选">${choices.map(([key, label]) => toolChoice(label, name, key, selected)).join("")}</div>`;
+    const section = (title, inner, tools = "") =>
+      `<section class="section"><div class="section-title"><h2>${esc(title)}</h2>${tools}</div>${inner}</section>`;
+    const detailPairs = pairs => `<dl class="detail">${pairs.map(([label, html]) =>
+      `<dt>${esc(label)}</dt><dd>${html}</dd>`).join("")}</dl>`;
+    const strip = entries => `<div class="strip">${entries.map(([label, html]) =>
+      `<span><span class="label">${esc(label)}</span>${html}</span>`).join("")}</div>`;
+    function empty(title, message = "", retry = false, offline = false) {
+      return `<div class="empty ${offline ? "offline" : ""}"><h2>${esc(title)}</h2>${message ? `<p class="hint">${esc(message)}</p>` : ""}${retry ? action("重试", "retry") : ""}</div>`;
+    }
+    function table(title, columns, rows, missing = "暂无记录") {
+      if (!rows.length) return empty(missing);
+      const cells = rows.map(row => `<tr>${columns.map(([, cls], i) =>
+        `<td class="${cls ?? ""}">${row[i] ?? "—"}</td>`).join("")}</tr>`).join("");
+      return `<div class="t-scroll" role="region" aria-label="${esc(title)}" tabindex="0">
+        <table class="font-mono tabular-nums" aria-label="${esc(title)}">
+          <thead><tr>${columns.map(([label, cls]) => `<th scope="col" class="${cls ?? ""}">${esc(label)}</th>`).join("")}</tr></thead>
+          <tbody>${cells}</tbody>
+        </table></div><p class="row-count mono">共 ${rows.length} 条</p>`;
+    }
+    const twoColumns = (left, right) => `<div class="columns">${left}${right}</div>`;
+    const errorPanel = error => error?.offline ? empty("后端服务未连接", OFFLINE, true, true)
+      : empty("无法读取数据", error instanceof ApiError ? error.message : "页面读取失败，请重试。", true);
+    const prefer = (key, fallback) => state.options[key] ?? fallback;
+    const scoped = () => state.view === "courses" || state.view === "support" ||
+      (state.actor.role === "teacher" && ["grades", "lessons", "homework"].includes(state.view)) ||
+      (state.actor.role === "student" && state.view === "evaluations");
+    const actorQuery = (actor, offering_id) => actor.role === "teacher"
+      ? { offering_id, teacher_id: actor.id } : { offering_id, student_id: actor.id };
+    const permitted = name => modules.some(mod => mod.id === name && mod.roles.includes(state.actor.role));
+
+    function shell() {
+      const descriptor = modules.find(mod => mod.id === state.view);
+      byId("role-label").textContent = labels[state.actor.role];
+      byId("navigation").innerHTML = modules.filter(mod => mod.roles.includes(state.actor.role)).map(mod =>
+        `<button type="button" class="nav-button" data-view="${mod.id}" aria-label="${mod.name}" title="${mod.name}"${mod.id === state.view ? ' aria-current="page"' : ""}>
+          <span class="nav-full">${mod.name}</span><span class="nav-short" aria-hidden="true">${mod.short}</span>
+        </button>`).join("");
+      byId("view-head").innerHTML = `<div><h1>${descriptor.name}</h1><p>${descriptor.help}</p></div>
+        ${scoped() ? `<div class="view-controls"><form id="scope-form" class="scope">
+        <label for="scope-id">开课编号</label><input id="scope-id" name="offering_id" class="field-control mono" value="${esc(state.offering)}"
+        placeholder="CS101-2026A" maxlength="80" autocomplete="off" required aria-describedby="scope-error">
+        <button class="btn" type="submit">打开</button><span class="field-error" id="scope-error" aria-live="polite"></span></form></div>` : ""}`;
+    }
+
+    const viewActions = new Map();
+    function register(context, name, callback) {
+      context.actions.set(name, callback);
+    }
+    function selectOffering(id) {
+      if (!id || id === state.offering) return;
+      state.offering = id;
+      state.lesson = "";
+      state.homework = "";
+      state.options.gradeTotal = "";
+    }
+    function navigate(name) {
+      if (!permitted(name) || name === state.view) return;
+      state.view = name;
+      closeDialog();
+      shell();
+      loadView();
+    }
+    async function loadView({ initial = !state.offering } = {}) {
+      state.controller?.abort();
+      const controller = new AbortController();
+      const revision = ++state.revision;
+      const view = state.view;
+      state.controller = controller;
+      viewActions.clear();
+      const content = byId("content");
+      content.setAttribute("aria-busy", "true");
+      content.innerHTML = section("读取数据", '<p class="hint" role="status">正在请求后端…</p>');
+      const context = {
+        signal: controller.signal, revision, actor: state.actor, offering: state.offering, actions: new Map(),
+        current: () => !controller.signal.aborted && state.revision === revision
+      };
+      try {
+        if (initial && scoped() && !context.offering && view !== "courses") {
+          const openings = await optional(() => ApiClient.offerings(context.actor, context.signal), null);
+          if (context.current()) {
+            const list = array(openings, "offerings");
+            state.offeringIds = openings === null ? null : new Set(list.map(offeringId));
+            selectOffering(offeringId(list[0]));
+            context.offering = state.offering;
+            if (byId("scope-id")) byId("scope-id").value = state.offering;
+          }
+        }
+        if (!context.current()) return;
+        const html = await renderers[view](context);
+        if (context.current()) {
+          content.innerHTML = html;
+          context.actions.forEach((handler, key) => viewActions.set(key, handler));
+        }
+      } catch (error) {
+        if (context.current()) {
+          content.innerHTML = section("连接状态", errorPanel(error));
+          if (error?.offline && byId("toast").hidden) toast(OFFLINE);
+          if (!(error instanceof ApiError)) console.error(error);
+        }
+      } finally {
+        if (context.current()) content.setAttribute("aria-busy", "false");
+      }
+    }
+    async function optional(read, fallback) {
+      try { return await read(); } catch (error) { if (unimplemented(error)) return fallback; throw error; }
+    }
+    async function readSection(header, read, render) {
+      try { return header + render(await read()); }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return header + section("查询结果", errorPanel(error));
+      }
+    }
+    function rankedPositions(rows, scoreOf) {
+      let prior;
+      let rank;
+      return rows.map((row, index) => {
+        const points = fixed(scoreOf(row));
+        if (points !== prior || index === 0) rank = index + 1;
+        prior = points;
+        return row.rank ?? (points === "—" ? null : rank);
+      });
+    }
+    function chooseClass() {
+      return section("开课范围", empty("请选择开课", "输入开课编号，也可以从课程与开课列表进入。"));
+    }
+    function namesAndIds(rows, kind) {
+      return rows.map(row => kind === "teachers" ? [idText(teacherId(row)), str(teacherName(row))]
+        : [idText(studentId(row)), str(studentName(row))]);
+    }
+    async function offeringTeachers(detail, signal) {
+      const candidates = array(detail?.teachers ?? detail?.teacher_ids ?? detail?.members?.teachers);
+      return await Promise.all(candidates.map(async row => {
+        const id = teacherId(row);
+        if (!id || teacherName(row)) return row;
+        return await ApiClient.teacher(id, signal);
+      }));
+    }
+
+    async function courses(context) {
+      const { actor, offering, signal } = context;
+      const [listing, current] = await Promise.all([
+        optional(() => ApiClient.offerings(actor, signal), null), offering ? ApiClient.offering(offering, signal) : null
+      ]);
+      const list = array(listing, "offerings");
+      if (context.current()) state.offeringIds = listing === null ? null : new Set(list.map(offeringId));
+      register(context, "select-offering", index => {
+        selectOffering(offeringId(list[index]));
+        shell();
+        loadView();
+      });
+      const listRows = list.map((item, index) => [
+        idText(offeringId(item)), idText(value(item, "course_id") ?? item.course?.course_id),
+        str(value(item, "course_name", "name") ?? item.course?.name), idText(value(item, "term")),
+        idText(value(item, "section", "class_name")), idText(fixed(value(item, "credits") ?? item.course?.credits)),
+        action(offeringId(item) === offering ? "查看当前班" : "查看", "select-offering", index)
+      ]);
+      const listingPanel = section("开课实例", listing === null
+        ? empty("按开课编号查询", "在上方输入开课编号。当前 API 未提供开课列表。")
+        : table("开课实例", [["开课编号"], ["课程代码"], ["课程名称"], ["学期"], ["教学班"], ["学分", "num"], ["操作"]],
+          listRows, "当前角色没有开课记录"));
+      if (!current) return listingPanel;
+      const courseId = value(current, "course_id") ?? current.course?.course_id;
+      const [course, teachers, roster] = await Promise.all([
+        courseId ? ApiClient.course(courseId, signal) : current.course,
+        offeringTeachers(current, signal),
+        actor.role === "student" ? null : ApiClient.roster(offering, signal)
+      ]);
+      const students = array(roster, "roster", "students");
+      const work = [
+        ["grades", "班级成绩"], ["lessons", "考勤"], ["homework", "作业"], ["support", "答疑"], ["evaluations", "评教"]
+      ].filter(([name]) => permitted(name));
+      work.forEach(([name]) => register(context, "goto-" + name, () => navigate(name)));
+      return section("开课详情", strip([
+        ["开课编号", idText(offering)], ["课程代码", idText(courseId)], ["课程名称", str(course?.name ?? course?.course_name)],
+        ["学分", idText(fixed(course?.credits))], ["学期", idText(current.term)], ["教学班", idText(current.section)]
+      ]), `<div class="tools">${work.map(([name, label]) => action(label, "goto-" + name)).join("")}</div>`)
+        + section("开课成员", actor.role === "student"
+          ? table("任课教师", [["工号"], ["任课教师"]], namesAndIds(teachers, "teachers"), "暂无任课教师")
+          : twoColumns(
+            table("任课教师", [["工号"], ["任课教师"]], namesAndIds(teachers, "teachers"), "暂无任课教师"),
+            table("选课学生", [["学号"], ["选课学生"]], namesAndIds(students, "students"), "暂无选课学生")
+          )) + listingPanel;
+    }
+
+    function gradeMark(number) {
+      const formatted = fixed(number);
+      return formatted !== "—" && Number(number) >= 60 ? positiveText(formatted) : str(formatted);
+    }
+    async function grades(context) {
+      const { actor, offering, signal } = context;
+      if (actor.role === "student") {
+        const data = await ApiClient.studentGrades(actor.id, undefined, signal);
+        return section("个人成绩", table("个人成绩", [["开课编号"], ["课程名称"], ["平时分", "num"], ["总评", "num"]],
+          array(data, "grades").map(row => [idText(offeringId(row)), str(row.course_name ?? row.course?.name),
+            str(fixed(score(row, "regular"))), gradeMark(score(row, "total"))]), "暂无个人成绩"));
+      }
+      if (!offering) return chooseClass();
+      const mode = prefer("gradeMode", "roster");
+      const exact = prefer("gradeTotal", "");
+      const queryForm = `<form class="inline-form" data-inline="score" novalidate>
+        <label for="exact-score" class="hint">总评</label>
+        <input id="exact-score" name="total" class="field-control w-short mono" inputmode="decimal" placeholder="92.75"
+               aria-describedby="exact-error" value="${esc(exact)}" size="7">
+        <button type="submit" class="btn btn-small">精确查询</button><span class="field-error" id="exact-error" aria-live="polite"></span>
+      </form>`;
+      const controls = `<div class="tools">${segment("gradeMode", [["roster", "花名册"], ["rank", "总评榜"]], mode)}${queryForm}</div>`;
+      let result;
+      try {
+        result = mode === "score" && exact !== "" ? await ApiClient.scoreQuery(offering, exact, signal)
+          : mode === "rank" ? await ApiClient.rank(offering, signal) : await ApiClient.roster(offering, signal);
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        return section("成绩查询", errorPanel(error), controls);
+      }
+      const list = array(result, "grades", "roster", "rank", "students", "matches");
+      register(context, "edit-grade", index => {
+        const row = list[index];
+        if (!row) return;
+        const locked = Boolean(value(row, "regular_managed", "regular_from_homework", "homework_manages_regular")
+          ?? row.grade?.regular_from_homework) || value(row, "regular_source") === "homework";
+        return formDialog("录入成绩", [
+          field("regular", "平时分", { number: "decimal", min: 0, max: 100, value: formScore(score(row, "regular")), disabled: locked,
+            help: locked ? "已由批改作业自动计算。" : undefined }),
+          field("total", "总评", { number: "decimal", min: 0, max: 100, value: formScore(score(row, "total")) })
+        ], async body => {
+          const payload = { student_id: studentId(row), teacher_id: actor.id };
+          for (const key of ["regular", "total"]) {
+            if (body[key] !== undefined && fixed(body[key]) !== fixed(score(row, key))) payload[key] = body[key];
+          }
+          if (!("regular" in payload || "total" in payload)) {
+            throw new ApiError("请选择要更新的成绩。", { fields: { total: "至少录入或修改一项分数。" } });
+          }
+          await ApiClient.grades(offering, payload);
+        }, { caption: `${studentId(row)} · ${studentName(row) ?? ""}`, saved: "成绩已保存" });
+      });
+      const ranking = mode === "rank";
+      const rows = list.map((row, index) => [
+        ...(ranking ? [idText(row.rank ?? (score(row, "total") == null ? "—" : index + 1))] : []),
+        idText(studentId(row)), str(studentName(row)), str(fixed(score(row, "regular"))), gradeMark(score(row, "total")),
+        idText(row.recorded_by ?? row.updated_by ?? row.teacher_id ?? row.grade?.recorded_by), action("录入 / 更新", "edit-grade", index)
+      ]);
+      return section(mode === "score" ? `总评等于 ${exact}` : ranking ? "总评排行榜" : "成绩花名册",
+        table("成绩列表", [...(ranking ? [["名次", "num"]] : []), ["学号"], ["姓名"], ["平时分", "num"],
+          ["总评", "num"], ["录入教师"], ["操作"]], rows, mode === "score" ? "未找到相同总评分数" : "暂无成绩记录"), controls);
+    }
+
+    async function lessons(context) {
+      const { actor, offering, signal } = context;
+      if (actor.role === "student") {
+        const data = await ApiClient.studentAttendance(actor.id, signal);
+        const records = array(data, "attendance", "records").slice()
+          .sort((a, b) => String(b.date ?? b.lesson?.date ?? "").localeCompare(String(a.date ?? a.lesson?.date ?? "")));
+        const counts = Object.fromEntries(Object.keys(attendanceLabels).map(key => [key, 0]));
+        records.forEach(row => { if (Object.hasOwn(counts, row.status)) counts[row.status]++; });
+        return section("个人考勤", strip(Object.entries(attendanceLabels).map(([key, [label]]) =>
+          [label, idText(data?.summary?.[key] ?? counts[key])])) +
+          table("考勤明细", [["日期"], ["开课编号"], ["课次编号"], ["主题"], ["状态"]],
+            records.map(row => [idText(row.date ?? row.lesson?.date), idText(row.offering_id ?? row.lesson?.offering_id),
+              idText(row.lesson_id ?? row.lesson?.lesson_id), str(row.topic ?? row.lesson?.topic), semantic(attendanceLabels[row.status])]),
+            "暂无考勤记录"));
+      }
+      if (!offering) return chooseClass();
+      const list = array(await ApiClient.lessons(offering, signal), "lessons");
+      const lessonId = row => value(row, "lesson_id", "id");
+      const selected = list.find(row => lessonId(row) === state.lesson) ?? list[0];
+      const selectedId = lessonId(selected);
+      register(context, "new-lesson", () => formDialog("创建授课课次", [
+        field("lesson_id", "课次编号", { required: true, mono: true, maxLength: 80 }),
+        field("date", "日期", { type: "date", required: true }),
+        field("topic", "授课主题", { required: true, maxLength: 200 })
+      ], body => ApiClient.createLesson(offering, { ...body, teacher_id: actor.id }), { saved: "课次已创建" }));
+      register(context, "select-lesson", index => {
+        state.lesson = lessonId(list[index]);
+        loadView();
+      });
+      const lessonsPanel = section("授课课次", table("授课课次", [["课次编号"], ["日期"], ["授课主题"], ["教师工号"], ["操作"]],
+        list.map((row, i) => [idText(lessonId(row)), idText(row.date), str(row.topic), idText(row.teacher_id),
+          button(selectedId === lessonId(row) ? "点名中" : "点名", `data-action="select-lesson" data-index="${i}" aria-pressed="${selectedId === lessonId(row)}"`, "btn-small")
+        ]), "尚未创建课次"), action("创建课次", "new-lesson", undefined, "btn-strong"));
+      if (!selectedId) return lessonsPanel;
+      const [roster, marked] = await Promise.all([ApiClient.roster(offering, signal), ApiClient.lessonAttendance(selectedId, signal)]);
+      const byStudent = new Map(array(marked, "attendance", "records").map(row => [studentId(row), row.status]));
+      const members = array(roster, "roster", "students");
+      Object.entries(attendanceLabels).forEach(([status, [label]]) => {
+        register(context, "mark-" + status, async (index, trigger) => {
+          const row = members[index];
+          if (!row) return;
+          const key = `${selectedId}/${studentId(row)}`;
+          if (state.attendancePending.has(key)) return;
+          state.attendancePending.add(key);
+          const controls = Array.from(trigger.closest("tr").querySelectorAll("button"));
+          controls.forEach(control => { control.disabled = true; });
+          try {
+            await ApiClient.attendance({ lesson_id: selectedId, student_id: studentId(row), teacher_id: actor.id, status });
+            toast(`${studentId(row)} 已登记为${label}`);
+            if (state.actor === actor && state.view === "lessons" && state.offering === offering &&
+                (state.lesson || lessonId(list[0])) === selectedId) loadView();
+          } catch (error) {
+            const message = error instanceof ApiError ? error.message : "登记失败，请重试。";
+            const rowError = trigger.closest("tr")?.querySelector(".row-error");
+            if (trigger.isConnected && rowError) rowError.textContent = message; else toast(message);
+          } finally {
+            state.attendancePending.delete(key);
+            controls.forEach(control => { control.disabled = false; });
+          }
+        });
+      });
+      return lessonsPanel + section(`考勤点名 · ${selectedId}`, table("考勤点名", [["学号"], ["姓名"], ["当前状态"], ["登记或更正"]],
+        members.map((row, i) => [idText(studentId(row)), str(studentName(row)), semantic(attendanceLabels[byStudent.get(studentId(row))]),
+          `<div class="actions">${Object.entries(attendanceLabels).map(([key, [label]]) => action(label, "mark-" + key, i)).join("")}</div>
+          <div class="field-error row-error" role="alert"></div>`
+        ]), "开课暂无选课学生"));
+    }
+
+    function lateMark(row) {
+      if (!row?.submitted_at && row?.is_late == null) return "—";
+      return row.is_late === true ? semantic(["迟交", "warn"]) : row.is_late === false ? "按时" : "—";
+    }
+    async function homework(context) {
+      const { actor, offering, signal } = context;
+      const hwId = row => value(row, "homework_id", "id") ?? value(row?.homework, "homework_id", "id");
+      if (actor.role === "student") {
+        const data = await ApiClient.studentHomeworks(actor.id, signal);
+        const list = array(data, "homeworks", "assignments");
+        register(context, "read-homework", i => {
+          const row = list[i];
+          openDetail(row.title ?? row.homework?.title ?? "作业详情", [
+            ["作业编号", idText(hwId(row))], ["截止时间", idText(row.due_at ?? row.homework?.due_at)]
+          ], row.description ?? row.homework?.description ?? "");
+        });
+        register(context, "submit-homework", i => {
+          const row = list[i];
+          const prior = row?.submission ?? row;
+          if (!row || value(prior, "score", "review_score") != null) return;
+          formDialog("提交作业", [
+            field("kind", "提交方式", { options: [["text", "文本"], ["file-ref", "附件路径引用"]],
+              value: prior.kind === "file" ? "file-ref" : prior.kind ?? "text" }),
+            field("content", "答案或附件路径", { type: "textarea", required: true, value: prior.content ?? "",
+              help: "文件引用只保存路径文本。按服务端记录的北京时间判定迟交。" })
+          ], body => ApiClient.submit(hwId(row), { student_id: actor.id, ...body }), { caption: hwId(row), saved: "作业已提交" });
+        });
+        return section("我的作业", table("我的作业", [["开课编号"], ["作业编号"], ["标题"], ["截止时间 · 北京"], ["提交时间"],
+          ["时效"], ["分数", "num"], ["评语", "wrap"], ["操作"]], list.map((row, i) => {
+          const submission = row.submission ?? row;
+          const review = value(submission, "score", "review_score");
+          return [idText(row.offering_id ?? row.homework?.offering_id), idText(hwId(row)), str(row.title ?? row.homework?.title),
+            idText(row.due_at ?? row.homework?.due_at), idText(submission.submitted_at), lateMark(submission),
+            str(fixed(review)), str(submission.feedback), `<div class="actions">${action("说明", "read-homework", i)}${
+              review == null ? action(submission.submitted_at ? "重交" : "提交", "submit-homework", i) : '<span class="hint">已批改</span>'
+            }</div>`];
+        }), "暂无待查看作业"));
+      }
+      if (!offering) return chooseClass();
+      const list = array(await ApiClient.homeworks(offering, signal), "homeworks");
+      const selected = list.find(row => hwId(row) === state.homework) ?? list[0];
+      register(context, "new-homework", () => formDialog("布置作业", [
+        field("homework_id", "作业编号", { required: true, mono: true, maxLength: 80 }),
+        field("due_at", "截止时间（北京时间）", { type: "datetime-local", required: true }),
+        field("title", "标题", { required: true, maxLength: 200 }),
+        field("description", "说明", { type: "textarea", required: true })
+      ], body => ApiClient.createHomework(offering, { ...body, teacher_id: actor.id }), { saved: "作业已布置" }));
+      register(context, "select-homework", i => { state.homework = hwId(list[i]); loadView(); });
+      const assignments = section("教学班作业", table("教学班作业", [["作业编号"], ["标题"], ["截止时间 · 北京"], ["布置教师"], ["操作"]],
+        list.map((row, i) => [idText(hwId(row)), str(row.title), idText(row.due_at), idText(row.teacher_id ?? row.created_by),
+          button("提交记录", `data-action="select-homework" data-index="${i}" aria-pressed="${hwId(row) === hwId(selected)}"`, "btn-small")
+        ]), "尚未布置作业"), action("布置作业", "new-homework", undefined, "btn-strong"));
+      if (!selected) return assignments;
+      const currentId = hwId(selected);
+      const submissions = array(await ApiClient.submissions(currentId, signal), "submissions");
+      const isOwner = (selected.teacher_id ?? selected.created_by) === actor.id;
+      register(context, "review-homework", i => {
+        const row = submissions[i];
+        if (!isOwner || !row) return;
+        formDialog("批改作业", [
+          field("score", "分数", { number: "decimal", min: 0, max: 100, required: true, value: formScore(value(row, "score", "review_score")) }),
+          field("feedback", "评语", { type: "textarea", value: row.feedback ?? "" })
+        ], body => ApiClient.review(currentId, { ...body, student_id: studentId(row), teacher_id: actor.id }), {
+          caption: `${studentId(row)} · ${currentId}`, saved: "作业批改已保存",
+          note: "首次批改后，该学生在本教学班的平时分由后端按全部已批改作业的等权平均分重算。"
+        });
+      });
+      register(context, "read-submission", i => {
+        const row = submissions[i];
+        if (row) openDetail("作业提交", [["学号", idText(studentId(row))], ["提交类型", str(row.kind)],
+          ["提交时间", idText(row.submitted_at)]], row.content ?? "");
+      });
+      return assignments + section(`提交记录 · ${currentId}`,
+        (selected.description ? `<p class="hint pre" style="margin-bottom:8px">${esc(selected.description)}</p>` : "") +
+        table("作业提交", [["学号"], ["姓名"], ["提交时间"], ["时效"], ["分数", "num"], ["评语", "wrap"], ["操作"]],
+          submissions.map((row, i) => [idText(studentId(row)), str(studentName(row)), idText(row.submitted_at), lateMark(row),
+            str(fixed(value(row, "score", "review_score"))), str(row.feedback), `<div class="actions">${action("查看", "read-submission", i)}${
+              isOwner ? action(value(row, "score", "review_score") == null ? "批改" : "改分", "review-homework", i) : ""
+            }</div>`]), "暂无提交记录"));
+    }
+
+    const gpaBands = [[90, "4.0"], [85, "3.7"], [82, "3.3"], [78, "3.0"], [75, "2.7"], [72, "2.3"],
+      [68, "2.0"], [66, "1.7"], [64, "1.5"], [60, "1.0"], [0, "0.0"]];
+    function gpaRules() {
+      const rows = gpaBands.map(([minimum, points], i) => [
+        i === 0 ? "90–100" : `${minimum} ≤ 总评 &lt; ${gpaBands[i - 1][0]}`, points
+      ]);
+      return `<details class="hint" style="padding:8px 0"><summary>项目绩点换算规则</summary>
+        <p style="margin:6px 0">同一课程取最高总评，按学分加权。缺学分或无总评的学生单列。
+        <a href="https://xxgk.shu.edu.cn/ziliao/shanghaidaxuexuebenkeshengxueshengshouce2023nian.pdf#page=46" target="_blank" rel="noopener noreferrer">上海大学本科生手册</a></p>
+        ${table("百分制与课程绩点", [["总评"], ["课程绩点", "num"]], rows)}</details>`;
+    }
+    function recordsMarkup(profile, staff = false) {
+      const byKind = profile?.records;
+      const list = Array.isArray(byKind) ? byKind : Object.keys(profileKinds).flatMap(kind =>
+        array(byKind?.[kind] ?? profile?.[kind], "records").map(row => ({ ...row, kind })));
+      return Object.entries(profileKinds).filter(([kind]) => kind !== "adverse" || staff).map(([kind, label]) => {
+        const adverse = kind === "adverse";
+        return section(label, table(label, [["日期"], ["标题", "wrap"], ["说明", "wrap"], ["关联开课"], ...(adverse ? [["等级"], ["录入人"]] : [])],
+          list.filter(row => row.kind === kind).map(row => [idText(row.date), str(row.title), str(row.description), idText(row.offering_id),
+            ...(adverse ? [semantic(severityWords[row.severity], "—"), idText(row.staff_id ?? row.recorded_by)] : [])
+          ]), `暂无${label}记录`));
+      }).join("");
+    }
+    async function profiles(context) {
+      const { actor, signal } = context;
+      if (actor.role === "student") {
+        const data = await ApiClient.profile(actor.id, undefined, signal);
+        return section("个人档案", strip([["学号", idText(actor.id)], ["项目绩点", idText(fixed(value(data, "gpa") ?? data.project_gpa?.value))]]) + gpaRules()) + recordsMarkup(data);
+      }
+      const mode = prefer("profileMode", "gpa");
+      const filter = prefer("profileOffering", "");
+      const tools = segment("profileMode", [["gpa", "项目绩点榜"], ["adverse", "违纪等级榜"], ["record", "学生档案"]], mode);
+      const lookup = `<form class="inline-form form-panel" data-inline="profile-student">
+        <label for="profile-student" class="hint">学号</label><input class="field-control mono" id="profile-student" name="student_id"
+        value="${esc(state.activeProfile)}" maxlength="80" required><button class="btn" type="submit">查询档案</button></form>`;
+      const filterForm = `<form class="inline-form form-panel" data-inline="profile-filter">
+        <label for="profile-offer" class="hint">开课编号</label><input class="field-control mono" id="profile-offer" name="offering_id"
+        placeholder="留空为全校" maxlength="80" value="${esc(filter)}"><button class="btn" type="submit">筛选</button></form>`;
+      register(context, "new-profile", () => formDialog("录入学生档案", [
+        field("record_id", "记录编号", { required: true, mono: true, maxLength: 80 }),
+        field("student_id", "学号", { required: true, mono: true, maxLength: 80, value: state.activeProfile }),
+        field("kind", "记录类型", { options: Object.entries(profileKinds), value: mode === "adverse" ? "adverse" : "award" }),
+        field("severity", "严重等级", { options: [["", "请选择"], ...Object.entries(severityWords).map(([key, [label]]) => [key, label])],
+          condition: ["kind", "adverse"], required: true }),
+        field("date", "日期", { type: "date", required: true }),
+        field("title", "标题", { required: true, maxLength: 200 }),
+        field("description", "说明", { type: "textarea", required: true }),
+        field("offering_id", "关联开课（可选）", { mono: true, maxLength: 80 })
+      ], body => ApiClient.profileRecord({ ...body, staff_id: actor.id }), {
+        caption: `录入工号 ${actor.id}`, saved: "档案已保存"
+      }));
+      const overview = section("档案工作区", mode === "record" ? lookup : filterForm,
+        `<div class="tools">${tools}${action("录入档案", "new-profile", undefined, "btn-strong")}</div>`);
+      if (mode === "record") {
+        if (!state.activeProfile) return overview;
+        return readSection(overview, () => ApiClient.profile(state.activeProfile, actor.id, signal),
+          data => section("学生信息", strip([["学号", idText(state.activeProfile)], ["姓名", str(studentName(data))],
+            ["项目绩点", idText(fixed(value(data, "gpa") ?? data.project_gpa?.value))]])) + recordsMarkup(data, true));
+      }
+      if (mode === "adverse") {
+        return readSection(overview, () => ApiClient.adverseRank(actor.id, filter, signal),
+          data => section("违纪严重程度榜", table("违纪严重程度榜", [["名次", "num"], ["学号"], ["姓名"], ["最高等级"], ["不良记录数", "num"]],
+          array(data, "rank", "students").map((row, i) => [idText(row.rank ?? i + 1), idText(studentId(row)),
+            str(studentName(row)), semantic(severityWords[value(row, "highest_severity", "severity")], "无记录"),
+            idText(value(row, "count", "record_count", "total") ?? 0)]), "当前范围暂无学生")));
+      }
+      return readSection(overview, () => ApiClient.gpaRank(filter, signal), renderGpaRank);
+    }
+    function renderGpaRank(data) {
+      const all = array(data, "rank", "ranked", "students");
+      const points = row => value(row, "gpa", "project_gpa");
+      const ranked = all.filter(row => points(row) != null);
+      const positions = rankedPositions(ranked, points);
+      const excluded = [...all.filter(row => points(row) == null), ...array(data?.unranked ?? data?.excluded)];
+      const uniqueExcluded = [...new Map(excluded.map(row => [studentId(row), row])).values()];
+      return section("项目绩点榜", gpaRules() + table("项目绩点榜", [["名次", "num"], ["学号"], ["姓名"], ["累计学分", "num"], ["项目绩点", "num"]],
+        ranked.map((row, i) => [idText(positions[i]), idText(studentId(row)), str(studentName(row)), idText(fixed(value(row, "credits", "total_credits"))),
+          idText(fixed(points(row)))]), "当前范围暂无可排名的学生")) +
+        section("暂未排名", table("暂未排名的学生", [["学号"], ["姓名"], ["原因", "wrap"]], uniqueExcluded.map(row =>
+          [idText(studentId(row)), str(studentName(row)), str(rankReasons[row.reason] ?? row.reason ?? (row.missing_credits?.length ? "缺少课程学分" : "无总评"))]), "暂无暂未排名学生"));
+    }
+
+    async function support(context) {
+      const { actor, offering, signal } = context;
+      if (!offering) return chooseClass();
+      const query = actorQuery(actor, offering);
+      const mode = prefer("supportMode", "questions");
+      const status = prefer("questionStatus", "");
+      const teacher = actor.role === "teacher";
+      const modes = segment("supportMode", [["questions", "课程答疑"], ["tutoring", "课外辅导"]], mode);
+      if (mode === "tutoring") {
+        const records = array(await ApiClient.tutoring(query, signal), "tutoring", "sessions");
+        register(context, "read-tutoring", i => {
+          const row = records[i];
+          const people = array(row.students ?? row.student_ids ?? row.participants);
+          openDetail(row.topic ?? "辅导纪要", [
+            ["辅导编号", idText(value(row, "tutoring_id", "id"))], ["日期", idText(row.date)],
+            ["教师", idText(row.teacher_name ?? row.teacher_id)],
+            ...(teacher ? [["参与学生", idText(people.map(person => typeof person === "string" ? person : studentId(person)).join("、") || "—")]] : [])
+          ], row.summary ?? "");
+        });
+        register(context, "new-tutoring", async () => {
+          const roster = await ApiClient.roster(offering, signal);
+          if (!context.current()) return;
+          const students = array(roster, "roster", "students").filter(row => studentId(row));
+          formDialog("登记课外辅导", [
+            field("tutoring_id", "辅导编号", { required: true, mono: true, maxLength: 80 }),
+            field("date", "日期", { type: "date", required: true }),
+            field("topic", "主题", { required: true, maxLength: 200 }),
+            field("summary", "纪要", { type: "textarea", required: true }),
+            field("student_ids", "参与学生", { type: "checks", required: true,
+              options: students.map(row => [studentId(row), `${studentId(row)} · ${studentName(row) ?? ""}`]) })
+          ], body => ApiClient.createTutoring(offering, { ...body, teacher_id: actor.id }), { saved: "辅导记录已保存" });
+        });
+        return section("课外辅导", table("课外辅导记录", [["辅导编号"], ["日期"], ["主题"], ["教师工号"], ["纪要", "wrap"], ["操作"]],
+          records.map((row, i) => [idText(value(row, "tutoring_id", "id")), idText(row.date), str(row.topic),
+            idText(row.teacher_id), str(row.summary), action("查阅", "read-tutoring", i)]), "暂无辅导记录"),
+          `<div class="tools">${modes}${teacher ? action("登记辅导", "new-tutoring", undefined, "btn-strong") : ""}</div>`);
+      }
+      const questions = array(await ApiClient.questions({ ...query, status }, signal), "questions");
+      const answerText = row => typeof row.answer === "string" ? row.answer : value(row, "answer_body", "reply") ?? row.answer?.body;
+      const answerer = row => value(row, "answer_teacher_id", "answered_by", "teacher_id") ?? row.answer?.teacher_id;
+      const answered = row => row.status === "answered" || Boolean(answerText(row));
+      register(context, "new-question", () => formDialog("发起提问", [
+        field("title", "标题", { required: true, maxLength: 200 }),
+        field("body", "问题正文", { type: "textarea", required: true })
+      ], body => ApiClient.ask({ ...body, offering_id: offering, student_id: actor.id }), { saved: "提问已提交" }));
+      register(context, "read-question", i => {
+        const row = questions[i];
+        openDetail(row.title ?? "问题", [["提问编号", idText(value(row, "question_id", "id"))],
+          ["提交时间", idText(row.submitted_at ?? row.created_at)], ["答复教师", idText(answerer(row))]], row.body ?? "",
+          answerText(row) ? [["教师答复", answerText(row)]] : []);
+      });
+      register(context, "answer-question", i => {
+        const row = questions[i];
+        if (answered(row) && answerer(row) !== actor.id) return;
+        formDialog(answered(row) ? "更正答复" : "填写答复", [
+          field("body", "答复正文", { type: "textarea", required: true, value: answerText(row) ?? "" })
+        ], body => ApiClient.answer(value(row, "question_id", "id"), { ...body, teacher_id: actor.id }),
+        { caption: row.title, saved: "答复已保存" });
+      });
+      return section("课程答疑", table("问题列表", [["提问编号"], ["标题"], ["提问学生"], ["提交时间"], ["状态"], ["答复教师"], ["操作"]],
+        questions.map((row, i) => [
+          idText(value(row, "question_id", "id")), str(row.title), idText(row.student_id), idText(row.submitted_at ?? row.created_at),
+          answered(row) ? "已答复" : "待答复", idText(answerer(row)),
+          `<div class="actions">${action("查看", "read-question", i)}${
+            teacher && (!answered(row) || answerer(row) === actor.id)
+              ? action(answered(row) ? "更正" : "答复", "answer-question", i) : ""
+          }</div>`
+        ]), "当前筛选下暂无提问"),
+        `<div class="tools">${modes}${segment("questionStatus", [["", "全部"], ["pending", "待答复"], ["answered", "已答复"]], status)}${
+          teacher ? "" : action("发起提问", "new-question", undefined, "btn-strong")}</div>`);
+    }
+
+    async function evaluations(context) {
+      const { actor, offering, signal } = context;
+      if (actor.role === "student") {
+        if (!offering) return chooseClass();
+        const [detail, submitted] = await Promise.all([
+          ApiClient.offering(offering, signal), optional(() => ApiClient.evaluations(actor.id, offering, signal), null)
+        ]);
+        const teachers = await offeringTeachers(detail, signal);
+        const existing = new Map(array(submitted, "evaluations").map(row => [teacherId(row), row]));
+        register(context, "rate-teacher", i => {
+          const teacher = teachers[i];
+          const prior = existing.get(teacherId(teacher));
+          formDialog("提交教师评价", [
+            field("score", "整体评分", { number: "integer", min: 1, max: 100, required: true, value: prior?.score ?? "" }),
+            field("comment", "评语", { type: "textarea", value: prior?.comment ?? "" })
+          ], body => ApiClient.evaluation({ ...body, teacher_id: teacherId(teacher), student_id: actor.id, offering_id: offering }),
+          { caption: `${teacherId(teacher)} · ${teacherName(teacher) ?? ""}`,
+            note: "评教结果以匿名汇总展示，再次提交将替换当前评价。", saved: "教师评价已保存" });
+        });
+        return section("任课教师评教", table("任课教师评教", [["工号"], ["教师"], ...(submitted === null ? [] : [["我的评分", "num"], ["更新时间"]]), ["操作"]],
+          teachers.map((row, i) => {
+            const prior = existing.get(teacherId(row));
+            return [idText(teacherId(row)), str(teacherName(row)), ...(submitted === null ? [] : [
+              str(prior?.score ?? "—"), idText(prior?.updated_at ?? prior?.submitted_at)
+            ]), action(prior ? "更新评价" : "提交评价", "rate-teacher", i)];
+          }), "该教学班暂无任课教师"));
+      }
+      const kind = prefer("evaluationKind", "offering");
+      const id = prefer("evaluationId", "");
+      const controls = `<form class="inline-form form-panel" data-inline="evaluation-filter">
+        <label for="eval-kind" class="hint">统计范围</label>
+        <select id="eval-kind" class="field-control" name="scope_kind">
+          <option value="offering"${kind === "offering" ? " selected" : ""}>按开课</option>
+          <option value="course"${kind === "course" ? " selected" : ""}>按课程</option>
+        </select>
+        <label for="eval-id" class="hint">编号</label>
+        <input id="eval-id" class="field-control mono" name="scope_id" value="${esc(id)}" placeholder="开课或课程编号" required maxlength="80">
+        <button type="submit" class="btn">查看统计</button></form>`;
+      const header = section("评教统计范围", controls);
+      if (!id) return header;
+      return readSection(header, () => ApiClient.evaluationRank(actor.id, kind, id, signal), data => {
+        const rollup = array(data, "rank", "evaluations", "teachers");
+        const average = row => value(row, "average", "average_score", "mean");
+        const positions = rankedPositions(rollup, average);
+        return section("教师评教排行榜",
+          table("教师评教排行榜", [["名次", "num"], ["工号"], ["教师"], ["样本量", "num"], ["平均分", "num"], ["梯队"]],
+            rollup.map((row, i) => [idText(positions[i]), idText(teacherId(row)), str(teacherName(row)),
+              idText(value(row, "count", "sample_count", "evaluation_count")), idText(fixed(average(row))),
+              str(row.tier ?? row.rank_group ?? (positions[i] ? "第 " + positions[i] + " 名组" : null))]), "该范围暂无评价"));
+      });
+    }
+
+    function noticeTarget(body, staff_id) {
+      return { staff_id, audience: body.audience, ...(body.scope === "offering" && body.offering_id ? { offering_id: body.offering_id } : {}) };
+    }
+    function composeNotice(context) {
+      const { actor } = context;
+      let confirmed = "";
+      let previewController;
+      let previewTimer;
+      const targetKey = body => JSON.stringify(noticeTarget(body, actor.id));
+      formDialog("拟制教学通知", [
+        field("unit", "发布单位", { required: true, maxLength: 160 }),
+        field("title", "标题", { required: true, maxLength: 200 }),
+        field("body", "通知正文", { type: "textarea", required: true }),
+        field("scope", "发布范围", { options: [["all", "全校"], ["offering", "指定开课"]] }),
+        field("offering_id", "开课编号", { required: true, mono: true, maxLength: 80, condition: ["scope", "offering"] }),
+        field("audience", "接收角色", { value: "both", options: [["teachers", "全体教师"], ["students", "全体学生"], ["both", "教师和学生"]] })
+      ], async body => {
+        if (confirmed !== targetKey(body)) throw new ApiError("请先等待当前受众预览完成。");
+        const reply = await ApiClient.publishNotice({
+          ...noticeTarget(body, actor.id), unit: body.unit, title: body.title, body: body.body
+        });
+        const id = value(reply, "notification_id", "notice_id", "id");
+        if (id && context.current()) state.noticeId = id;
+      }, {
+        saved: "通知已发布", submit: "发布通知", extra: '<div data-preview aria-live="polite"></div>', holdSubmit: true,
+        onClose: () => { previewController?.abort(); clearTimeout(previewTimer); },
+        onChange(form, changed) {
+          if (changed && !["scope", "offering_id", "audience"].includes(changed)) return;
+          clearTimeout(previewTimer);
+          previewController?.abort();
+          confirmed = "";
+          const preview = form.querySelector("[data-preview]");
+          const submit = form.querySelector("[type=submit]");
+          submit.disabled = true;
+          const values = Object.fromEntries(new FormData(form));
+          values.offering_id = values.offering_id?.trim();
+          if (values.scope === "offering" && !values.offering_id) {
+            preview.textContent = "填写开课编号后查看受众预览。";
+            return;
+          }
+          preview.textContent = "正在预览接收人数…";
+          previewTimer = setTimeout(async () => {
+            const controller = new AbortController();
+            previewController = controller;
+            try {
+              const data = await ApiClient.previewNotice(noticeTarget(values, actor.id), controller.signal);
+              if (controller.signal.aborted || !form.isConnected) return;
+              preview.innerHTML = strip([
+                ["教师", idText(value(data, "teacher_count", "teachers") ?? data?.counts?.teachers)],
+                ["学生", idText(value(data, "student_count", "students") ?? data?.counts?.students)],
+                ["缺邮箱", idText(value(data, "missing_email_count", "missing_emails", "no_email_count"))]
+              ]);
+              confirmed = targetKey(values);
+              submit.disabled = false;
+              setError(form, "offering_id", "");
+            } catch (error) {
+              if (controller.signal.aborted || !form.isConnected) return;
+              const retry = button("重试预览", 'data-preview-retry', "btn-small");
+              preview.innerHTML = `<p class="field-error">${esc(error instanceof ApiError ? error.message : "预览失败。")}</p>${retry}`;
+              showServerErrors(form, error);
+            }
+          }, 280);
+        }
+      });
+    }
+    async function notices(context) {
+      const { actor, signal } = context;
+      const idOf = row => value(row, "notification_id", "notice_id", "id") ?? row?.notice?.notification_id;
+      if (actor.role !== "admin") {
+        const status = prefer("noticeStatus", "");
+        const data = await ApiClient.inbox(actor.role, actor.id, status, signal);
+        const list = array(data, "notifications", "inbox", "notices");
+        register(context, "open-notice", async (i, trigger) => {
+          const row = list[i];
+          if (!row || trigger.disabled) return;
+          trigger.disabled = true;
+          try {
+            const response = await ApiClient.openNotice(idOf(row), { role: actor.role, person_id: actor.id });
+            if (!context.current()) return;
+            const note = { ...row, ...row.notice, ...response, ...response?.notice, ...response?.notification };
+            loadView();
+            openDetail(note.title ?? "教学通知", [["通知编号", idText(idOf(row))], ["单位", str(note.unit)],
+              ["发布时间", idText(note.published_at)], ["首次阅读", idText(note.read_at ?? note.first_read_at)]], note.body ?? "");
+          } finally { trigger.disabled = false; }
+        });
+        return section("收件箱", table("教学通知收件箱", [["通知编号"], ["状态"], ["发送单位"], ["标题"], ["发布时间"], ["首次阅读"], ["操作"]],
+          list.map((row, i) => {
+            const rowData = row.notice ?? row;
+            const readAt = value(row, "read_at", "first_read_at");
+            return [idText(idOf(row)), row.status === "read" || readAt ? "已读" : "未读", str(rowData.unit), str(rowData.title),
+              idText(rowData.published_at), idText(readAt), action("阅读", "open-notice", i)];
+          }), "当前筛选下暂无通知"), segment("noticeStatus", [["", "全部"], ["unread", "未读"], ["read", "已读"]], status));
+      }
+      const data = await optional(() => ApiClient.publishedNotices(actor.id, signal), null);
+      const list = array(data, "notifications", "notices");
+      const selected = state.noticeId;
+      register(context, "compose", () => composeNotice(context));
+      register(context, "view-deliveries", i => { state.noticeId = idOf(list[i]); loadView(); });
+      const idForm = `<form class="inline-form form-panel" data-inline="notice-id" style="margin-bottom:9px">
+        <label for="notice-id" class="hint">通知编号</label><input class="field-control mono" id="notice-id" name="notification_id"
+        value="${esc(selected)}" required maxlength="80"><button class="btn" type="submit">查询递送</button></form>`;
+      const history = section("通知发布", idForm + (data === null ? "" : table("已发布通知", [["通知编号"], ["单位"], ["标题"], ["发布时间"], ["操作"]],
+        list.map((row, i) => [idText(idOf(row)), str(row.unit), str(row.title), idText(row.published_at), action("递送详情", "view-deliveries", i)]),
+        "尚未发布通知")), action("拟制通知", "compose", undefined, "btn-strong"));
+      if (!selected) return history;
+      const statusWords = { delivered: "已递送", simulated: "已模拟发送", sent: "已模拟发送", skipped: "已跳过",
+        pending: "待递送", failed: "递送失败" };
+      return readSection(history, () => ApiClient.deliveries(selected, actor.id, signal),
+        delivery => section(`递送与阅读 · ${selected}`, table("通知递送与阅读", [["角色"], ["人员编号"], ["姓名"], ["邮箱"],
+        ["模拟邮件"], ["原因", "wrap"], ["首次阅读"]], array(delivery, "deliveries", "recipients").map(row => [
+        str(labels[row.role] ?? row.role), idText(value(row, "person_id", "recipient_id")), str(row.person_name ?? row.name), str(row.email),
+        str(statusWords[row.mail_status ?? row.email_status] ?? row.mail_status ?? row.email_status),
+        str(row.reason ?? row.skip_reason ?? row.mail_reason), idText(value(row, "read_at", "first_read_at"))
+      ]), "该通知暂无递送记录")));
+    }
+
+    const renderers = { courses, grades, lessons, homework, profiles, support, evaluations, notices };
+    const formScore = number => number == null || fixed(number) === "—" ? "" : fixed(number);
+    const field = (name, label, properties = {}) => ({ name, label, ...properties });
+    const numberError = (val, rule) => {
+      if (!val) return rule.required ? "请输入分值。" : "";
+      const expression = rule.number === "integer" ? /^\d+$/ : /^\d+(?:\.\d{1,2})?$/;
+      if (!expression.test(val)) return rule.number === "integer" ? "请输入整数。" : "请输入数字，最多保留两位小数。";
+      return Number(val) >= rule.min && Number(val) <= rule.max ? "" : `分值须在 ${rule.min}–${rule.max} 之间。`;
+    };
+    function fieldHTML(spec) {
+      const { name, label, type, options, value = "", help, number, disabled, mono, maxLength } = spec;
+      const id = "form-" + name;
+      const error = `<span class="field-error" id="${id}-error" data-error="${name}" aria-live="polite"></span>`;
+      const hint = help ? `<span class="hint" id="${id}-hint">${esc(help)}</span>` : "";
+      const description = `${id}-error${help ? " " + id + "-hint" : ""}`;
+      const attributes = `id="${id}" name="${name}" aria-describedby="${description}"${disabled ? " disabled" : ""}${maxLength ? ` maxlength="${maxLength}"` : ""}${spec.required ? ' aria-required="true"' : ""}`;
+      const style = `class="field-control${mono || number ? " mono tabular-nums" : ""}"`;
+      if (type === "checks") {
+        return `<fieldset class="field" data-field="${name}" aria-describedby="${description}"><legend>${esc(label)}</legend>
+          <div class="check-list">${options.map(([id, text]) => `<label><input type="checkbox" name="${name}" value="${esc(id)}">
+            <span class="mono">${esc(text)}</span></label>`).join("") || '<span class="hint">暂无可选学生</span>'}</div>${error}</fieldset>`;
+      }
+      const control = options ? `<select ${style} ${attributes}>${options.map(([key, text]) =>
+        `<option value="${esc(key)}"${key === value ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>`
+        : type === "textarea" ? `<textarea ${style} ${attributes} rows="4">${esc(value)}</textarea>`
+        : `<input ${style} ${attributes} type="${type ?? "text"}" value="${esc(value)}"${number ? ` inputmode="${number === "integer" ? "numeric" : "decimal"}"` : ""}>`;
+      return `<div class="field" data-field="${name}"><label for="${id}">${esc(label)}</label>${control}${hint}${error}</div>`;
+    }
+    function setError(form, name, message) {
+      const row = [...form.querySelectorAll("[data-field]")].find(item => item.dataset.field === name);
+      if (!row) return false;
+      row.querySelector("[data-error]").textContent = message ?? "";
+      row.querySelectorAll("input, select, textarea").forEach(control => {
+        if (message) control.setAttribute("aria-invalid", "true"); else control.removeAttribute("aria-invalid");
+      });
+      return true;
+    }
+    function showServerErrors(form, error) {
+      const entries = Object.entries(error instanceof ApiError ? error.fields : {});
+      const general = [];
+      for (const [name, message] of entries) {
+        const formatted = Array.isArray(message) ? message.join("；") : typeof message === "string" ? message : message?.message;
+        if (formatted && !setError(form, name, formatted)) general.push(formatted);
+      }
+      form.querySelector(".form-error").textContent = general.join("；") ||
+        (error instanceof ApiError ? error.message : "操作未能完成，请重试。");
+    }
+    function updateConditional(form, specs) {
+      for (const spec of specs) {
+        if (!spec.condition) continue;
+        const [fieldName, match] = spec.condition;
+        const row = form.querySelector(`[data-field="${spec.name}"]`);
+        row.hidden = form.elements.namedItem(fieldName)?.value !== match;
+        row.querySelectorAll("input, select, textarea").forEach(control => { control.disabled = row.hidden || !!spec.disabled; });
+        if (row.hidden) setError(form, spec.name, "");
+      }
+    }
+    function formValues(form, specs) {
+      const data = new FormData(form);
+      const body = {};
+      let invalid = false;
+      for (const spec of specs) {
+        const { name, type, required, number } = spec;
+        const row = form.querySelector(`[data-field="${name}"]`);
+        if (row.hidden || spec.disabled) continue;
+        const checked = type === "checks";
+        const raw = checked ? data.getAll(name) : String(data.get(name) ?? "").trim();
+        let error = "";
+        if (number) error = numberError(raw, spec);
+        else if (required && !raw.length) error = `${checked ? "请选择" : "请填写"}${spec.label}。`;
+        else if (spec.maxLength && raw.length > spec.maxLength) error = `最多 ${spec.maxLength} 个字符。`;
+        setError(form, name, error);
+        invalid ||= Boolean(error);
+        if (error) continue;
+        if (number && raw !== "") body[name] = Number(raw);
+        else if (type === "datetime-local" && raw) body[name] = raw.replace("T", " ").slice(0, 16);
+        else if (!number && (raw !== "" || ["feedback", "comment"].includes(name))) body[name] = raw;
+      }
+      return invalid ? null : body;
+    }
+
+    let activeDialog;
+    function closeDialog({ force = false } = {}) {
+      const dialog = byId("dialog");
+      if (activeDialog?.busy && !force) return;
+      activeDialog?.onClose?.();
+      activeDialog = null;
+      if (dialog.open) dialog.close();
+      byId("dialog-body").replaceChildren();
+    }
+    function showDialog(title, html) {
+      closeDialog({ force: true });
+      byId("dialog-title").textContent = title;
+      byId("dialog-body").innerHTML = html;
+      byId("dialog").showModal();
+      return byId("dialog-body");
+    }
+    function openDetail(title, entries, body, extra = []) {
+      showDialog(title, detailPairs(entries) + `<p class="pre detail-body">${esc(body || "—")}</p>` +
+        extra.map(([heading, text]) => `<section class="detail-body"><h3>${esc(heading)}</h3><p class="pre">${esc(text)}</p></section>`).join(""));
+    }
+    function formDialog(title, specs, save, options = {}) {
+      const { caption, saved = "已保存", note, submit = "保存", extra = "", onChange, onClose, holdSubmit = false } = options;
+      const dialogContent = showDialog(title, `<form class="form" novalidate>
+        ${caption ? `<p class="hint mono">${esc(caption)}</p>` : ""}${note ? `<p class="hint">${esc(note)}</p>` : ""}
+        ${specs.map(fieldHTML).join("")}${extra}<div class="form-error" role="alert"></div>
+        <div class="form-actions">${button("取消", "data-close-dialog")}
+        <button class="btn btn-strong" type="submit"${holdSubmit ? " disabled" : ""}>${esc(submit)}</button></div></form>`);
+      const form = dialogContent.querySelector("form");
+      const instance = { busy: false, onClose };
+      activeDialog = instance;
+      updateConditional(form, specs);
+      onChange?.(form, "");
+      form.querySelector("[data-close-dialog]").addEventListener("click", () => closeDialog());
+      form.addEventListener("click", event => {
+        if (event.target.closest("[data-preview-retry]")) onChange?.(form, "");
+      });
+      form.addEventListener("input", event => {
+        if (event.target.name) setError(form, event.target.name, "");
+        form.querySelector(".form-error").textContent = "";
+        updateConditional(form, specs);
+        onChange?.(form, event.target.name);
+      });
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const control = form.querySelector("[type=submit]");
+        if (instance.busy || control.disabled || activeDialog !== instance) return;
+        form.querySelector(".form-error").textContent = "";
+        const body = formValues(form, specs);
+        if (!body) { form.querySelector('[aria-invalid="true"]')?.focus(); return; }
+        instance.busy = true;
+        const controls = [...form.elements].filter(item => !item.disabled && item.tagName !== "FIELDSET");
+        controls.forEach(item => { item.disabled = true; });
+        try {
+          await save(body);
+          toast(saved);
+          if (activeDialog === instance) {
+            closeDialog({ force: true });
+            loadView();
+          }
+        } catch (error) {
+          if (activeDialog === instance) showServerErrors(form, error);
+        } finally {
+          instance.busy = false;
+          if (activeDialog === instance) controls.forEach(item => { item.disabled = false; });
+        }
+      });
+    }
+
+    const searchInput = byId("search");
+    const searchResults = byId("search-results");
+    const resultGroups = [["teacher", "教师"], ["student", "学生"], ["course", "课程"]];
+    let searchTimer;
+    let searchController;
+    let searchSequence = 0;
+    let searchMatches = [];
+    function clearSearch({ clearInput = false } = {}) {
+      clearTimeout(searchTimer);
+      searchController?.abort();
+      searchSequence += 1;
+      searchResults.hidden = true;
+      searchInput.setAttribute("aria-expanded", "false");
+      if (clearInput) searchInput.value = "";
+    }
+    function displaySearch(html) {
+      searchResults.innerHTML = html;
+      searchResults.hidden = false;
+      searchInput.setAttribute("aria-expanded", "true");
+    }
+    function highlight(name, keyword) {
+      const text = String(name ?? "");
+      if (!keyword) return esc(text);
+      const start = text.toLocaleLowerCase().indexOf(keyword.toLocaleLowerCase());
+      if (start === -1) return esc(text);
+      const end = start + keyword.length;
+      return esc(text.slice(0, start)) + `<mark>${esc(text.slice(start, end))}</mark>` + highlight(text.slice(end), keyword);
+    }
+    function normalizedMatches(data) {
+      let rows = array(data, "matches");
+      if (!rows.length) rows = resultGroups.flatMap(([kind]) => array(data?.[kind + "s"]).map(row => ({ ...row, kind })));
+      return rows.map(row => {
+        const kind = value(row, "kind", "type", "entity_type") ?? (row.course_id ? "course" : row.student_id ? "student" : row.teacher_id ? "teacher" : "");
+        const record = row[kind] ?? row;
+        return { kind, id: value(record, "id", `${kind}_id`), name: value(record, "name", `${kind}_name`, "label") };
+      }).filter(row => row.id && resultGroups.some(([key]) => key === row.kind));
+    }
+    function queueSearch() {
+      clearSearch();
+      const query = searchInput.value.trim();
+      const seq = searchSequence;
+      if (!query) return;
+      displaySearch('<p class="search-group" role="status">正在检索…</p>');
+      searchTimer = setTimeout(async () => {
+        const controller = new AbortController();
+        searchController = controller;
+        try {
+          const data = await ApiClient.search(query, controller.signal);
+          if (seq !== searchSequence) return;
+          searchMatches = normalizedMatches(data);
+          const html = resultGroups.map(([kind, label]) => {
+            const list = searchMatches.map((row, i) => ({ ...row, i })).filter(item => item.kind === kind);
+            return list.length ? `<h2 class="search-group">${label}</h2>${list.map(item =>
+              `<button type="button" class="search-result" data-result="${item.i}">
+                <span class="mono">${highlight(item.id, query)}</span><span>${highlight(item.name, query)}</span></button>`).join("")}` : "";
+          }).join("");
+          displaySearch(html || '<p class="search-group" role="status">未匹配到教师、学生或课程。</p>');
+        } catch (error) {
+          if (seq !== searchSequence) return;
+          displaySearch(`<p class="search-group error" role="status">${esc(error instanceof ApiError ? error.message : "检索未完成。")}</p>`);
+        }
+      }, 240);
+    }
+    async function inspectSearch(row) {
+      if (!row) return;
+      const seq = searchSequence;
+      const controller = new AbortController();
+      searchController = controller;
+      try {
+        const details = await ApiClient[row.kind](row.id, controller.signal);
+        if (seq !== searchSequence) return;
+        const label = row.kind === "course" ? "课程代码" : row.kind === "student" ? "学号" : "工号";
+        const pairs = [[label, idText(row.id)], [row.kind === "course" ? "课程名称" : "姓名",
+          str(value(details, "name", `${row.kind}_name`) ?? row.name)]];
+        if (row.kind === "course") pairs.push(["学分", idText(fixed(details?.credits))]);
+        openDetail(resultGroups.find(([kind]) => kind === row.kind)[1] + "资料", pairs, "");
+      } catch (error) {
+        if (seq === searchSequence) toast(error instanceof ApiError ? error.message : "无法打开详情。");
+      }
+    }
+    function useSearchResult(element) {
+      const row = searchMatches[Number(element.dataset.result)];
+      clearSearch();
+      inspectSearch(row);
+    }
+    searchInput.addEventListener("input", queueSearch);
+    searchInput.addEventListener("focus", () => { if (searchInput.value.trim()) queueSearch(); });
+    searchInput.addEventListener("keydown", event => {
+      if (event.key === "Escape") clearSearch();
+      if (event.key === "ArrowDown" || event.key === "Enter") {
+        const first = searchResults.hidden ? null : searchResults.querySelector("[data-result]");
+        if (!first) return;
+        event.preventDefault();
+        if (event.key === "Enter") useSearchResult(first); else first.focus();
+      }
+    });
+    searchResults.addEventListener("click", event => {
+      const result = event.target.closest("[data-result]");
+      if (result) useSearchResult(result);
+    });
+    searchResults.addEventListener("keydown", event => {
+      if (event.key === "Escape") { searchInput.focus(); clearSearch(); return; }
+      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      const choices = [...searchResults.querySelectorAll("[data-result]")];
+      const i = choices.indexOf(event.target);
+      if (i === -1) return;
+      event.preventDefault();
+      const next = i + (event.key === "ArrowDown" ? 1 : -1);
+      if (next < 0) searchInput.focus();
+      else choices[Math.min(choices.length - 1, next)]?.focus();
+    });
+    document.addEventListener("click", event => { if (!byId("search-box").contains(event.target) && !searchResults.hidden) clearSearch(); });
+    document.addEventListener("keydown", event => {
+      if (event.key === "/" && !event.metaKey && !event.altKey && !event.ctrlKey && !byId("dialog").open
+          && !event.target.closest?.("input, textarea, select, [contenteditable]")) {
+        event.preventDefault();
+        searchInput.focus();
+      }
+    });
+
+    const setCollapsed = collapsed => {
+      byId("app").dataset.collapsed = String(collapsed);
+      const control = byId("collapse");
+      control.textContent = collapsed ? "»" : "«";
+      control.setAttribute("aria-expanded", String(!collapsed));
+      control.setAttribute("aria-label", collapsed ? "展开侧边栏" : "折叠侧边栏");
+    };
+    const mobile = matchMedia("(max-width: 720px)");
+    setCollapsed(mobile.matches);
+    mobile.addEventListener("change", event => setCollapsed(event.matches));
+    byId("collapse").addEventListener("click", () => setCollapsed(byId("app").dataset.collapsed !== "true"));
+    byId("toast-close").addEventListener("click", () => { byId("toast").hidden = true; });
+    byId("dialog-close").addEventListener("click", () => closeDialog());
+    byId("dialog").addEventListener("cancel", event => { event.preventDefault(); closeDialog(); });
+    byId("persona").addEventListener("change", event => {
+      const id = event.target.value;
+      state.actor = { id, role: id.startsWith("ADM") ? "admin" : id.startsWith("T") ? "teacher" : "student" };
+      state.offering = "";
+      state.offeringIds = null;
+      state.lesson = "";
+      state.homework = "";
+      state.options = {};
+      state.activeProfile = "";
+      state.noticeId = "";
+      if (!permitted(state.view)) state.view = "courses";
+      clearSearch({ clearInput: true });
+      closeDialog({ force: true });
+      shell();
+      loadView();
+    });
+    byId("navigation").addEventListener("click", event => {
+      const target = event.target.closest("[data-view]");
+      if (!target) return;
+      navigate(target.dataset.view);
+      byId("main").focus({ preventScroll: true });
+    });
+    byId("view-head").addEventListener("submit", event => {
+      if (event.target.id !== "scope-form") return;
+      event.preventDefault();
+      const control = event.target.elements.namedItem("offering_id");
+      const id = control.value.trim();
+      if (!id) { control.focus(); return; }
+      const outsideScope = state.actor.role !== "admin" && state.offeringIds && !state.offeringIds.has(id);
+      byId("scope-error").textContent = outsideScope ? "该开课不在当前角色的课程列表中。" : "";
+      if (outsideScope) { control.setAttribute("aria-invalid", "true"); control.focus(); return; }
+      control.removeAttribute("aria-invalid");
+      selectOffering(id);
+      loadView();
+    });
+    byId("content").addEventListener("click", async event => {
+      const filter = event.target.closest("[data-filter]");
+      if (filter) {
+        state.options[filter.dataset.filter] = filter.dataset.key;
+        loadView();
+        return;
+      }
+      const actionElement = event.target.closest("[data-action]");
+      if (!actionElement || actionElement.disabled) return;
+      const actionName = actionElement.dataset.action;
+      if (actionName === "retry") { loadView(); return; }
+      try { await viewActions.get(actionName)?.(Number(actionElement.dataset.index), actionElement); }
+      catch (error) { if (error.name !== "AbortError") toast(error instanceof ApiError ? error.message : "操作未能完成，请重试。"); }
+    });
+    byId("content").addEventListener("submit", event => {
+      const form = event.target;
+      if (!form.dataset.inline) return;
+      event.preventDefault();
+      const input = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
+      switch (form.dataset.inline) {
+        case "score": {
+          const error = numberError(input.total, { min: 0, max: 100, number: "decimal", required: true });
+          byId("exact-error").textContent = error;
+          if (error) { byId("exact-score").setAttribute("aria-invalid", "true"); byId("exact-score").focus(); return; }
+          state.options.gradeMode = "score";
+          state.options.gradeTotal = Number(input.total).toFixed(2);
+          break;
+        }
+        case "profile-filter": state.options.profileOffering = input.offering_id; break;
+        case "profile-student": if (!input.student_id) return; state.activeProfile = input.student_id; break;
+        case "evaluation-filter":
+          if (!input.scope_id) return;
+          state.options.evaluationKind = input.scope_kind;
+          state.options.evaluationId = input.scope_id;
+          break;
+        case "notice-id": if (!input.notification_id) return; state.noticeId = input.notification_id; break;
+        default: return;
+      }
+      loadView();
+    });
+    shell();
+    loadView();
+  </script>
+</body>
+</html>

@@ -34,7 +34,8 @@ const Row student_record_header{"record_id", "student_id", "kind", "date", "titl
 const Row question_header{"question_id", "offering_id", "student_id", "title", "body", "submitted_at",
                           "answer_teacher_id", "answer_body", "answer_updated_at"};
 const Row tutoring_header{"tutoring_id", "offering_id", "teacher_id", "date", "topic", "summary", "student_id"};
-const Row evaluation_header{"offering_id", "teacher_id", "student_id", "score", "comment", "updated_at"};
+const Row legacy_evaluation_header{"offering_id", "teacher_id", "student_id", "score", "comment", "updated_at"};
+const Row evaluation_header{"offering_id", "teacher_id", "student_id", "score", "comment", "updated_at", "score_scale"};
 const Row notification_header{"notification_id", "publisher_id", "publishing_unit", "title", "body",
                               "published_at", "offering_id", "audience", "recipient_role", "recipient_id",
                               "email", "read_at"};
@@ -483,8 +484,14 @@ GradeBook readBook(const Path& directory, const PendingReview* pending = nullptr
     data.tutoring = readTutoring(directory / "tutoring.csv");
     data.teacher_evaluations = readRows<TeacherEvaluation>(
         directory / "teacher_evaluations.csv", evaluation_header, [](const Row& row) {
-            return TeacherEvaluation{row[0], row[1], row[2], parseTeacherEvaluationScore(row[3]), row[4], row[5]};
-        }, true);
+            const int score = parseTeacherEvaluationScore(row[3]);
+            const bool legacy = row.size() == legacy_evaluation_header.size();
+            if ((legacy && score > 5) || (!legacy && row[6] != "100")) {
+                throw std::invalid_argument("invalid teacher evaluation score or scale");
+            }
+            // 旧表分值按原满分换算，写入后全表会带百分制标记。
+            return TeacherEvaluation{row[0], row[1], row[2], legacy ? score * 20 : score, row[4], row[5]};
+        }, true, legacy_evaluation_header);
     data.notification_contacts = readRows<NotificationContact>(
         directory / "notification_contacts.csv", {"role", "person_id", "email"}, [](const Row& row) {
             return NotificationContact{{parseRecipientRole(row[0]), row[1]}, row[2]};
@@ -668,7 +675,7 @@ TeacherEvaluation CsvStore::recordTeacherEvaluation(TeacherEvaluation evaluation
     writeRows(directory_ / "teacher_evaluations.csv", evaluation_header, book.data_.teacher_evaluations,
         [](const TeacherEvaluation& row) {
             return Row{row.offering_id, row.teacher_id, row.student_id, std::to_string(row.score),
-                       row.comment, row.updated_at};
+                       row.comment, row.updated_at, "100"};
         });
     return saved;
 }
