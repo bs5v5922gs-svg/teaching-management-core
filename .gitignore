@@ -1,0 +1,8 @@
+/build/
+/cmake-build-*/
+/.idea/
+/sites/
+.DS_Store
+.grades.lock
+.homework-review.csv
+*.csv.tmp.*

@@ -1,0 +1,8 @@
+role,person_id,email
+teacher,T001,t001@example.invalid
+teacher,T002,t002@example.invalid
+teacher,T004,t004@example.invalid
+student,S001,s001@example.invalid
+student,S002,
+student,S003,s003@example.invalid
+student,S071,s071@example.invalid

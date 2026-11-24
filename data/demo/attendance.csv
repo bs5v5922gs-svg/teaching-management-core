@@ -1,0 +1,7 @@
+lesson_id,student_id,status,recorded_by
+A-L01,S001,present,T001
+A-L01,S002,late,T001
+A-L01,S003,absent,T002
+A-L01,S004,excused,T001
+A-L02,S001,present,T002
+B-L01,S071,present,T004

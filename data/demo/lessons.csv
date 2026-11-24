@@ -1,0 +1,4 @@
+lesson_id,offering_id,teacher_id,date,topic
+A-L01,CS101-2026A,T001,2026-11-16,线性表
+A-L02,CS101-2026A,T002,2026-11-20,栈与队列
+B-L01,CS101-2026B,T004,2026-11-17,线性表

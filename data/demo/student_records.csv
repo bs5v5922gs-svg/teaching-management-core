@@ -1,0 +1,7 @@
+record_id,student_id,kind,date,title,description,offering_id,severity,recorded_by
+P001,S001,award,2026-10-12,课程设计奖,获得课程设计展示奖,CS101-2026A,,ADM001
+P002,S002,competition,2026-10-18,程序设计竞赛,参加校级程序设计竞赛,,,ADM001
+P003,S001,exchange,2026-11-08,学术交流,参加跨校算法交流活动,,,ADM001
+P004,S003,adverse,2026-10-21,课堂违规示例,用于演示一般等级,CS101-2026A,moderate,ADM001
+P005,S004,adverse,2026-11-02,课堂违规示例,用于演示严重等级,CS101-2026A,severe,ADM001
+P006,S004,adverse,2026-11-09,课堂违规示例,用于演示轻微等级,CS101-2026A,mild,ADM001
