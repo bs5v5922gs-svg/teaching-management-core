@@ -1,11 +1,15 @@
 #pragma once
 
+#include "teaching/ds/avl_tree.hpp"
+#include "teaching/ds/huffman_tree.hpp"
+#include "teaching/ds/orthogonal_graph.hpp"
+#include "teaching/ds/sparse_matrix.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace teaching {
 
@@ -70,6 +74,47 @@ struct Grade {
     std::optional<Score> regular;
     std::optional<Score> total;
     std::string recorded_by;  // 最近一次更新成绩的教师工号。
+
+    friend bool operator==(const Grade& left, const Grade& right) {
+        return std::tie(left.offering_id, left.student_id, left.regular, left.total, left.recorded_by) ==
+               std::tie(right.offering_id, right.student_id, right.regular, right.total, right.recorded_by);
+    }
+};
+
+struct GradeFormula { std::string offering_id, expression, updated_by, updated_at; };
+struct CoursePrerequisite { std::string prereq_course_id, course_id; std::int64_t duration_terms = 1; };
+struct CourseOutlineNode { std::string course_id, node_id, parent_id, title; double hours = 0; };
+struct GradeRevision { std::string student_id; std::optional<Grade> before, after; };
+using GradeBatch = ds::SeqList<GradeRevision>;
+using ExamScores = ds::AvlMap<std::string, Score>;
+
+struct GradeHistoryDepth { std::size_t undo_depth, redo_depth, remaining; };
+
+class GradeHistory {
+public:
+    explicit GradeHistory(std::size_t capacity = 64) : stack_(capacity) {
+        if (!capacity) throw std::invalid_argument("history capacity must be positive");
+    }
+    GradeHistoryDepth depth() const { return {stack_.leftSize(), stack_.rightSize(), stack_.remaining()}; }
+    void remember(GradeBatch edit) {
+        if (edit.empty()) return;
+        stack_.clearRight();
+        if (!stack_.remaining()) stack_.discardOldestLeft();
+        stack_.pushLeft(std::move(edit));
+    }
+    template<class Persist>
+    void restore(bool redo, Persist persist) {
+        // 先准备副本。只有原子写入成功才移动两端栈顶。
+        if ((redo ? stack_.rightSize() : stack_.leftSize()) == 0) {
+            throw std::out_of_range(redo ? "没有可重做的成绩记录。" : "没有可撤销的成绩记录。");
+        }
+        GradeBatch edit = redo ? stack_.rightTop() : stack_.leftTop();
+        persist(edit);
+        if (redo) { stack_.popRight(); stack_.pushLeft(std::move(edit)); }
+        else { stack_.popLeft(); stack_.pushRight(std::move(edit)); }
+    }
+private:
+    ds::SharedStack<GradeBatch> stack_;
 };
 
 // requested 为 false 时保留原值。为 true 时写入 value，空值表示清空。
@@ -169,6 +214,7 @@ struct Question {
     std::string body;
     std::string submitted_at;
     std::optional<QuestionAnswer> answer;
+    bool urgent = false;
 };
 
 enum class QuestionStatus { pending, answered };
@@ -189,7 +235,7 @@ struct TutoringOverview {
 
 struct TutoringSession {
     TutoringOverview overview;
-    std::vector<std::string> student_ids;
+    ds::SeqList<std::string> student_ids;
 };
 
 // 每名学生对同一开课实例的同一教师保留一条最新评价。
@@ -251,10 +297,15 @@ struct NotificationDelivery {
     std::string read_at;  // 首次阅读时间，空值表示未读。
 };
 
+struct NotificationBatch { std::size_t batch_index, front, rear, dequeued_count; };
+
 struct Notification {
     NotificationMessage message;
-    std::vector<NotificationDelivery> deliveries;
+    ds::SeqList<NotificationDelivery> deliveries;
+    ds::SeqList<NotificationBatch> batches{};
 };
+
+ds::SeqList<NotificationBatch> notificationBatches(const Notification& notice);
 
 struct NotificationPreview {
     std::size_t teachers = 0;
@@ -283,24 +334,27 @@ struct NotificationRead {
 
 // 导入数据的集合，各表通过课程编号、开课编号、学号和工号关联。
 struct Dataset {
-    std::vector<Person> teachers;
-    std::vector<Person> students;
-    std::vector<Course> courses;
-    std::vector<Offering> offerings;
-    std::vector<Assignment> assignments;
-    std::vector<Enrollment> enrollments;
-    std::vector<Grade> grades;
-    std::vector<Lesson> lessons;
-    std::vector<Attendance> attendance;
-    std::vector<Homework> homeworks;
-    std::vector<HomeworkSubmission> submissions;
-    std::vector<Person> profile_staff;
-    std::vector<StudentRecord> student_records;
-    std::vector<Question> questions;
-    std::vector<TutoringSession> tutoring;
-    std::vector<TeacherEvaluation> teacher_evaluations;
-    std::vector<NotificationContact> notification_contacts;
-    std::vector<Notification> notifications;
+    ds::SeqList<Person> teachers;
+    ds::SeqList<Person> students;
+    ds::SeqList<Course> courses;
+    ds::SeqList<Offering> offerings;
+    ds::SeqList<Assignment> assignments;
+    ds::SeqList<Enrollment> enrollments;
+    ds::SeqList<Grade> grades;
+    ds::SeqList<Lesson> lessons;
+    ds::SeqList<Attendance> attendance;
+    ds::SeqList<Homework> homeworks;
+    ds::SeqList<HomeworkSubmission> submissions;
+    ds::SeqList<Person> profile_staff;
+    ds::SeqList<StudentRecord> student_records;
+    ds::SeqList<Question> questions;
+    ds::SeqList<TutoringSession> tutoring;
+    ds::SeqList<TeacherEvaluation> teacher_evaluations;
+    ds::SeqList<NotificationContact> notification_contacts;
+    ds::SeqList<Notification> notifications;
+    ds::SeqList<CoursePrerequisite> prerequisites;
+    ds::SeqList<GradeFormula> grade_formulas;
+    ds::SeqList<CourseOutlineNode> course_outline;
 };
 
 // 名单包含已选课但尚无成绩记录的学生，此时 grade 为空。
@@ -309,10 +363,56 @@ struct GradeRow {
     std::optional<Grade> grade;
 };
 
+struct MergedGradeRow { std::string offering_id; GradeRow row; };
+struct MergedGrades { ds::SeqList<MergedGradeRow> rows; std::size_t comparisons = 0; };
+struct GradeRange { ds::SeqList<GradeRow> rows; ds::AvlStats build, query; };
+struct FormulaRow { Person student; std::optional<Score> result; std::string missing; };
+struct FormulaPreview {
+    ds::SeqList<std::string> postfix;
+    ds::SeqList<FormulaRow> rows;
+    std::size_t steps = 0;
+};
+struct FormulaApplication { FormulaPreview preview; GradeBatch edits; };
+struct GradeMatrix {
+    ds::SparseMatrix<int> matrix;
+    ds::SeqList<std::string> rows, columns;
+    ds::SeqList<std::size_t> num, cpot;
+    std::size_t steps = 0;
+    bool transposed = false;
+};
+struct GradeDecisionTree {
+    ds::HuffmanTree<std::string> tree;
+    double sequential_average = 0;
+};
+
+using CurriculumGraph = ds::OrthogonalDigraph<Course, std::int64_t>;
+struct CurriculumPlan { CurriculumGraph graph; CurriculumGraph::Topology topology; };
+struct CurriculumSchedule { CurriculumGraph graph; CurriculumGraph::Critical schedule; };
+struct CurriculumDependencies {
+    ds::SeqList<std::string> prerequisites_dfs, prerequisites_bfs, unlocks_dfs, unlocks_bfs;
+    ds::GraphStats stats;
+};
+struct LearningPath {
+    ds::SeqList<std::string> path, outstanding_prerequisites;
+    std::int64_t credits_hundredths = 0;
+    ds::GraphStats stats;
+};
+struct OutlineEntry { CourseOutlineNode node; std::string first_child, next_sibling; };
+struct CourseOutline {
+    ds::SeqList<OutlineEntry> nodes;
+    ds::SeqList<std::string> preorder, postorder, iterative_preorder, iterative_postorder;
+    std::size_t visits = 0, stack_pushes = 0;
+};
+class PrerequisiteCycle : public std::invalid_argument {
+public:
+    explicit PrerequisiteCycle(ds::SeqList<std::string> courses);
+    ds::SeqList<std::string> courses;
+};
+
 struct SearchResult {
-    std::vector<Person> teachers;
-    std::vector<Person> students;
-    std::vector<Course> courses;
+    ds::SeqList<Person> teachers;
+    ds::SeqList<Person> students;
+    ds::SeqList<Course> courses;
 };
 
 struct ClassAttendanceRow {
@@ -330,6 +430,8 @@ struct HomeworkRosterRow {
     std::optional<HomeworkSubmission> submission;
 };
 
+struct HomeworkReviewLink { HomeworkRosterRow row; std::string previous_student_id, next_student_id; };
+
 struct StudentHomeworkRow {
     Homework homework;
     std::optional<HomeworkSubmission> submission;
@@ -337,7 +439,7 @@ struct StudentHomeworkRow {
 
 struct ProjectGpa {
     std::optional<int> hundredths;
-    std::vector<std::string> missing_credit_courses;
+    ds::SeqList<std::string> missing_credit_courses;
     std::optional<std::int64_t> credits_hundredths;
 };
 
@@ -380,12 +482,13 @@ public:
     const Person& student(const std::string& id) const;
     const Course& course(const std::string& id) const;
     const Offering& offering(const std::string& id) const;
-    const std::vector<Offering>& offerings() const { return data_.offerings; }
+    const ds::SeqList<Offering>& offerings() const { return data_.offerings; }
+    const ds::SeqList<Course>& courses() const { return data_.courses; }
     const Person& profileStaff(const std::string& id) const;
-    std::vector<Offering> offeringsForTeacher(const std::string& teacher_id) const;
-    std::vector<Offering> offeringsForStudent(const std::string& student_id) const;
-    std::vector<Offering> offeringsForCourse(const std::string& course_id) const;
-    std::vector<Person> teachersForOffering(const std::string& offering_id) const;
+    ds::SeqList<Offering> offeringsForTeacher(const std::string& teacher_id) const;
+    ds::SeqList<Offering> offeringsForStudent(const std::string& student_id) const;
+    ds::SeqList<Offering> offeringsForCourse(const std::string& course_id) const;
+    ds::SeqList<Person> teachersForOffering(const std::string& offering_id) const;
 
     // 要求学生已选课。尚无成绩记录时返回空值。
     std::optional<Grade> gradeForStudent(const std::string& offering_id,
@@ -395,84 +498,107 @@ public:
     // 按教师姓名、学生姓名或课程名称匹配非空子串，区分大小写。
     SearchResult search(std::string_view keyword) const;
     // 名单按学号排列。总评精确查询也沿用这个顺序。
-    std::vector<GradeRow> roster(const std::string& offering_id) const;
-    std::vector<GradeRow> findTotal(const std::string& offering_id, Score total) const;
+    ds::SeqList<GradeRow> roster(const std::string& offering_id) const;
+    ds::SeqList<GradeRow> findTotal(const std::string& offering_id, Score total) const;
     // 总评降序，同分按学号，未录入总评的学生排在最后。
-    std::vector<GradeRow> rank(const std::string& offering_id) const;
+    ds::SeqList<GradeRow> rank(const std::string& offering_id) const;
+    MergedGrades mergeOfferingGrades(const std::string& a, const std::string& b, bool by_total = false) const;
+    GradeRange gradeRange(const std::string& offering_id, Score low, Score high) const;
+    GradeMatrix gradeSparseMatrix(bool transposed = false) const;
+    GradeDecisionTree huffmanGradeDecisionTree(const std::optional<std::string>& offering_id = std::nullopt) const;
+    std::optional<GradeFormula> gradeFormula(const std::string& offering_id, const std::string& teacher_id) const;
+    GradeFormula setFormula(GradeFormula formula);
+    FormulaPreview previewFormula(const std::string& offering_id, const std::string& teacher_id,
+                                  const ExamScores& exams = {}, const std::optional<std::string>& expression = std::nullopt) const;
+    FormulaApplication applyFormula(const std::string& offering_id, const std::string& teacher_id, const ExamScores& exams = {});
+    void restoreGrades(const std::string& offering_id, const std::string& teacher_id, const GradeBatch& edits, bool redo);
+    ds::SeqList<Person> rollCall(const std::string& offering_id, std::size_t offset,
+                                 std::size_t count, std::size_t step = 1) const;
 
     // 任课教师可为已选课学生录入成绩，调用成功后返回更新后的记录。
     Grade record(const std::string& offering_id, const std::string& student_id,
                  const std::string& teacher_id, const GradeChanges& changes);
-    const std::vector<Grade>& grades() const { return data_.grades; }
+    const ds::SeqList<Grade>& grades() const { return data_.grades; }
 
     const Lesson& lesson(const std::string& id) const;
-    std::vector<Lesson> lessonsForOffering(const std::string& offering_id) const;
+    ds::SeqList<Lesson> lessonsForOffering(const std::string& offering_id) const;
     // 名单按学号排列，包括未登记考勤的选课学生。
-    std::vector<ClassAttendanceRow> attendanceForLesson(const std::string& lesson_id) const;
+    ds::SeqList<ClassAttendanceRow> attendanceForLesson(const std::string& lesson_id) const;
     // 按日期和课次编号排列，包括已选教学班中尚未登记考勤的课次。
-    std::vector<StudentAttendanceRow> attendanceForStudent(const std::string& student_id) const;
+    ds::SeqList<StudentAttendanceRow> attendanceForStudent(const std::string& student_id) const;
 
     Lesson addLesson(Lesson lesson);
     // 同一课次可由本班任课教师更正考勤，并保留最后一次登记的工号。
     Attendance recordAttendance(Attendance attendance);
-    const std::vector<Lesson>& lessons() const { return data_.lessons; }
-    const std::vector<Attendance>& attendance() const { return data_.attendance; }
+    const ds::SeqList<Lesson>& lessons() const { return data_.lessons; }
+    const ds::SeqList<Attendance>& attendance() const { return data_.attendance; }
 
     const Homework& homework(const std::string& id) const;
-    std::vector<Homework> homeworksForOffering(const std::string& offering_id) const;
-    std::vector<HomeworkRosterRow> homeworkRoster(const std::string& homework_id) const;
-    std::vector<StudentHomeworkRow> homeworkForStudent(const std::string& student_id) const;
+    ds::SeqList<Homework> homeworksForOffering(const std::string& offering_id) const;
+    ds::SeqList<HomeworkRosterRow> homeworkRoster(const std::string& homework_id) const;
+    ds::SeqList<HomeworkReviewLink> homeworkReviewChain(const std::string& homework_id) const;
+    ds::SeqList<StudentHomeworkRow> homeworkForStudent(const std::string& student_id) const;
     Homework addHomework(Homework homework);
     HomeworkSubmission submitHomework(HomeworkSubmission submission);
     HomeworkReview reviewHomework(const std::string& homework_id, const std::string& student_id,
                                   const std::string& teacher_id, Score score, std::string feedback);
-    const std::vector<Homework>& homeworks() const { return data_.homeworks; }
-    const std::vector<HomeworkSubmission>& submissions() const { return data_.submissions; }
+    const ds::SeqList<Homework>& homeworks() const { return data_.homeworks; }
+    const ds::SeqList<HomeworkSubmission>& submissions() const { return data_.submissions; }
 
     StudentRecord addStudentRecord(StudentRecord record);
     // 提供授权工号时，查询结果才包含不良记录。
-    std::vector<StudentRecord> studentRecords(
+    ds::SeqList<StudentRecord> studentRecords(
         const std::string& student_id, const std::optional<std::string>& staff_id = std::nullopt) const;
+    ds::SeqList<StudentRecord> studentTimeline(
+        const std::string& student_id, const std::optional<std::string>& staff_id = std::nullopt) const;
+    CourseOutline courseOutline(const std::string& course_id) const;
+    CoursePrerequisite addPrerequisite(CoursePrerequisite prerequisite);
+    CurriculumGraph curriculumGraph() const;
+    CurriculumDependencies courseDependencies(const std::string& course_id) const;
+    CurriculumPlan curriculumTopologicalPlan() const;
+    CurriculumSchedule curriculumCriticalPath() const;
+    LearningPath shortestLearningPath(const std::string& student_id, const std::string& target_course_id) const;
+    LearningPath shortestLearningPath(const ds::SeqList<std::string>& completed, const std::string& target_course_id) const;
     ProjectGpa projectGpa(const std::string& student_id) const;
     // 教学班筛选限定候选学生，计算仍使用其全部符合条件的记录。
-    std::vector<GpaRankRow> gpaRanking(
+    ds::SeqList<GpaRankRow> gpaRanking(
         const std::optional<std::string>& offering_id = std::nullopt) const;
-    std::vector<AdverseRankRow> adverseRanking(
+    ds::SeqList<AdverseRankRow> adverseRanking(
         const std::string& staff_id, const std::optional<std::string>& offering_id = std::nullopt) const;
 
     Question askQuestion(Question question);
     Question answerQuestion(const std::string& question_id, QuestionAnswer answer);
     const Question& questionForStudent(const std::string& question_id, const std::string& student_id) const;
     const Question& questionForTeacher(const std::string& question_id, const std::string& teacher_id) const;
-    std::vector<Question> questionsForStudent(const std::string& student_id) const;
-    std::vector<Question> questionsForTeacher(const std::string& offering_id, const std::string& teacher_id,
+    ds::SeqList<Question> questionsForStudent(const std::string& student_id) const;
+    ds::SeqList<Question> questionsForTeacher(const std::string& offering_id, const std::string& teacher_id,
                                                std::optional<QuestionStatus> status = std::nullopt) const;
 
     TutoringSession addTutoring(TutoringSession session);
     TutoringSession editTutoring(const std::string& id, const std::string& teacher_id,
-                                 TutoringDetails details, std::vector<std::string> student_ids);
-    std::vector<TutoringOverview> tutoringForStudent(const std::string& student_id) const;
-    std::vector<TutoringSession> tutoringForTeacher(const std::string& offering_id,
+                                 TutoringDetails details, ds::SeqList<std::string> student_ids);
+    ds::SeqList<TutoringOverview> tutoringForStudent(const std::string& student_id) const;
+    ds::SeqList<TutoringSession> tutoringForTeacher(const std::string& offering_id,
                                                    const std::string& teacher_id) const;
 
     TeacherEvaluation recordTeacherEvaluation(TeacherEvaluation evaluation);
-    std::vector<TeacherEvaluation> evaluationsForStudent(const std::string& student_id) const;
+    ds::SeqList<TeacherEvaluation> evaluationsForStudent(const std::string& student_id) const;
     TeacherEvaluationSummary teacherEvaluationSummary(
         const std::string& teacher_id, const EvaluationScope& scope) const;
-    std::vector<TeacherEvaluation> evaluationDetails(
+    ds::SeqList<TeacherEvaluation> evaluationDetails(
         const std::string& staff_id, const EvaluationScope& scope) const;
-    std::vector<TeacherEvaluationRankRow> evaluationRanking(
+    ds::SeqList<TeacherEvaluationRankRow> evaluationRanking(
         const std::string& staff_id, const EvaluationScope& scope) const;
-    std::vector<CoursePersonRow> teachersByCourse(
+    ds::SeqList<CoursePersonRow> teachersByCourse(
         const std::optional<std::string>& course_id = std::nullopt) const;
-    std::vector<CoursePersonRow> studentsByCourse(
+    ds::SeqList<CoursePersonRow> studentsByCourse(
         const std::optional<std::string>& course_id = std::nullopt) const;
 
     NotificationPreview previewNotification(const std::string& staff_id, const NotificationTarget& target) const;
     Notification publishNotification(NotificationMessage message);
     const Notification& notificationForStaff(const std::string& staff_id, const std::string& id) const;
-    std::vector<NotificationMessage> notificationsPublishedBy(const std::string& staff_id) const;
-    std::vector<NotificationInboxRow> notificationInbox(
+    ds::SeqList<NotificationMessage> notificationsPublishedBy(const std::string& staff_id) const;
+    ds::SeqList<NotificationInboxRow> notificationInbox(
         const NotificationRecipient& recipient, std::optional<bool> read = std::nullopt) const;
     NotificationReceipt notificationMailPreview(const std::string& id, const NotificationRecipient& recipient) const;
     NotificationRead openNotification(const std::string& id, const NotificationRecipient& recipient,
@@ -480,23 +606,26 @@ public:
 
 private:
     friend class CsvStore;
+    static Notification queuedNotification(NotificationMessage message, ds::SeqList<NotificationDelivery> deliveries);
+    void validateAcademicData();
+    void validateFormulaRecord(const GradeFormula& formula) const;
     void requireNotificationRecipient(const NotificationRecipient& recipient) const;
     void validateNotificationMessage(const NotificationMessage& message) const;
     void validateStoredNotification(Notification& row) const;
-    std::vector<NotificationDelivery> buildNotificationDeliveries(const NotificationTarget& target) const;
+    ds::SeqList<NotificationDelivery> buildNotificationDeliveries(const NotificationTarget& target) const;
     std::size_t notificationDeliveryIndex(const Notification& row, const NotificationRecipient& recipient) const;
     void validateTeacherEvaluation(const TeacherEvaluation& row) const;
-    std::vector<Offering> evaluationOfferings(const EvaluationScope& scope) const;
-    std::vector<const TeacherEvaluation*> evaluationsInOfferings(const std::vector<Offering>& offerings) const;
-    std::vector<TeacherEvaluationRankRow> buildEvaluationRows(const std::vector<Offering>& offerings) const;
-    std::vector<Offering> offeringsInCourseOrder(const std::optional<std::string>& course_id) const;
+    ds::SeqList<Offering> evaluationOfferings(const EvaluationScope& scope) const;
+    ds::SeqList<const TeacherEvaluation*> evaluationsInOfferings(const ds::SeqList<Offering>& offerings) const;
+    ds::SeqList<TeacherEvaluationRankRow> buildEvaluationRows(const ds::SeqList<Offering>& offerings) const;
+    ds::SeqList<Offering> offeringsInCourseOrder(const std::optional<std::string>& course_id) const;
     void validateQuestion(const Question& row) const;
     void validateAnswer(const Question& question, const QuestionAnswer& answer) const;
     void validateTutoring(TutoringSession& row) const;
     void requireProfileStaff(const std::string& staff_id, const char* operation = "student records") const;
     void validateStudentRecord(const StudentRecord& row) const;
-    std::vector<Person> rankingStudents(const std::optional<std::string>& offering_id) const;
-    std::vector<GpaRankRow> buildGpaRows(const std::vector<Person>& students) const;
+    ds::SeqList<Person> rankingStudents(const std::optional<std::string>& offering_id) const;
+    ds::SeqList<GpaRankRow> buildGpaRows(const ds::SeqList<Person>& students) const;
     Grade updateGrade(const std::string& offering_id, const std::string& student_id,
                       const std::string& teacher_id, const GradeChanges& changes);
     void validateHomework(const Homework& homework) const;

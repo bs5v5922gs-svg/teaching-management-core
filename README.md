@@ -4,7 +4,7 @@
 
 ## 浏览器工作台
 
-本项目位于私有仓库。组员需要先获得仓库访问权限，再使用自己的 GitHub 账号克隆。
+从 GitHub 克隆项目。
 
 ```sh
 git clone https://github.com/bs5v5922gs-svg/teaching-management-core.git
@@ -23,9 +23,13 @@ cp -n data/demo/*.csv build/web-demo-data/
 ./build/http/teaching_http build/web-demo-data
 ```
 
-保持服务运行，在本机浏览器打开 [教学工作台](http://localhost:8080/)，从顶部切换教师、学生或教务角色。八个模块通过同源 `/api` 读写 `build/web-demo-data` 中的 CSV，重新启动后可继续读取此前保存的记录。按 `Ctrl+C` 停止服务。如果端口被占用，可运行 `./build/http/teaching_http build/web-demo-data 8081`，再打开 [备用端口](http://localhost:8081/)。
+保持服务运行，在本机浏览器打开 [教学工作台](http://localhost:8080/)，从顶部切换教师、学生或教务角色。各业务模块通过同源 `/api` 读写 `build/web-demo-data` 中的 CSV，重新启动后可继续读取此前保存的记录。按 `Ctrl+C` 停止服务。如果端口被占用，可运行 `./build/http/teaching_http build/web-demo-data 8081`，再打开 [备用端口](http://localhost:8081/)。
 
 服务只监听 `127.0.0.1`。角色切换用于本机演示，通过 `X-Teaching-Actor` 请求头传递身份，例如 `teacher:T001`。服务核验业务范围和人员编号；角色模拟不提供登录认证。
+
+成绩页支持配置公式、试算与批量应用，期末分每行按 `S001=90.50` 输入。缺少引用变量的学生会标明原因，应用时跳过这些记录。手工登分和公式批量应用可在当前服务进程内按教师、开课撤销与重做。服务重启后保留写回的成绩。
+
+「培养方案与先修图」可查看前置课程、后续课程和先修网络的最短周期。补修路径按未通过的前置课程学分计算，结果同时列出该目标课程的全部未完成先修课。「课程大纲与成绩矩阵」提供大纲遍历和成绩矩阵转置。矩阵对重复修读取最高总评，已录入的 0 分仍占一个三元组。
 
 ## 编译
 
@@ -40,7 +44,7 @@ cmake --build build
 
 ```sh
 mkdir -p build
-c++ -std=c++17 -O2 -Iinclude src/grade_book.cpp src/csv_store.cpp src/main.cpp -o build/teaching
+c++ -std=c++17 -O2 -Iinclude src/grade_book.cpp src/academic_tools.cpp src/csv_store.cpp src/main.cpp -o build/teaching
 ```
 
 ## 演示
@@ -202,7 +206,10 @@ cp data/demo/*.csv "$demo/"
 | `homework_submissions.csv` | `homework_id,student_id,kind,content,submitted_at,score,feedback,reviewed_by` |
 | `profile_staff.csv` | `staff_id,name` |
 | `student_records.csv` | `record_id,student_id,kind,date,title,description,offering_id,severity,recorded_by` |
-| `questions.csv` | `question_id,offering_id,student_id,title,body,submitted_at,answer_teacher_id,answer_body,answer_updated_at` |
+| `questions.csv` | `question_id,offering_id,student_id,title,body,submitted_at,answer_teacher_id,answer_body,answer_updated_at,urgent`，旧版可省略末列 |
+| `prerequisites.csv` | 可选，`prereq_course_id,course_id,duration_terms` |
+| `grade_formulas.csv` | 可选，`offering_id,expression,updated_by,updated_at` |
+| `course_outline.csv` | 可选，`course_id,node_id,parent_id,title,hours` |
 | `tutoring.csv` | `tutoring_id,offering_id,teacher_id,date,topic,summary,student_id` |
 | `teacher_evaluations.csv` | `offering_id,teacher_id,student_id,score,comment,updated_at,score_scale`，兼容无 `score_scale` 列的旧 5 分制表 |
 | `notification_contacts.csv` | `role,person_id,email` |
@@ -220,3 +227,28 @@ CSV 使用 UTF-8，第一行为表头。空分数用空字段表示。加载时�
 - `teaching_csv` 提供 `CsvStore`，负责导入和持久化。
 - 编号定位使用手写二分查找。姓名与课程名搜索使用手写 KMP 子串匹配，区分大小写。
 - 指定开课实例的总评精确查询逐项比较，分数在核心中按整数百分位存储。成绩榜使用手写稳定归并排序，排序阶段的时间复杂度为 O(n log n)。
+
+## 进阶命令与测试
+
+```sh
+./build/teaching "$demo" topo-sort
+./build/teaching "$demo" critical-path
+./build/teaching "$demo" learning-path S001 CS303
+./build/teaching "$demo" grade-range CS101-2026A 80 90
+./build/teaching "$demo" formula-preview CS101-2026A T001 S001=90.50
+./build/teaching "$demo" grade-matrix --transpose
+./build/teaching "$demo" course-outline CS101 --iterative
+./build/teaching --help
+```
+
+新增 HTTP 查询和写入响应的 `ds_meta` 描述结构、算法、复杂度和当前运行计数。哈夫曼诊断比较档位频度加权后的树深与顺序阈值判断次数。项目绩点仍按上海大学的分数阈值判档。通知详情的循环队列轨迹根据发布时固化的收件名单重建。
+
+```sh
+cmake -S . -B build/ds-asan -DTEACHING_BUILD_HTTP=OFF -DTEACHING_SANITIZERS=ON
+cmake --build build/ds-asan --parallel
+ctest --test-dir build/ds-asan --output-on-failure
+
+cmake -S . -B build/http -DTEACHING_BUILD_HTTP=ON
+cmake --build build/http --parallel
+python3 tests/http_smoke.py build/http/teaching_http
+```

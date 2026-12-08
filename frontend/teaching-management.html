@@ -194,6 +194,22 @@
       .sidebar-foot { font-size: 11px; }
       th, td { padding-inline: 7px; }
     }
+    .academic-tools { margin-top: 12px; }
+    .ds-meta { color: var(--dim); font-size: 11px; }
+    .ds-meta summary { cursor: pointer; padding: 4px 6px; border: 1px solid var(--line); }
+    .ds-meta .detail { background: var(--surface); padding: 6px; }
+    .tool-results { margin-top: 8px; }
+    .sequence { margin: 6px 0; overflow-wrap: anywhere; }
+    .graph-scroll { overflow: auto; border: 1px solid var(--line); background: var(--surface); }
+    .curriculum-graph { display: block; min-width: max-content; }
+    .graph-node { cursor: pointer; }
+    .graph-node rect { fill: var(--surface); stroke: var(--strong-line); }
+    .graph-node:hover rect, .graph-node.selected rect { fill: var(--selection); stroke: var(--blue); }
+    .graph-node text { fill: var(--ink); font-size: 12px; }
+    .graph-edge { fill: none; stroke: var(--strong-line); stroke-width: 1; }
+    .graph-edge.critical { stroke: var(--rose); stroke-width: 1.6; }
+    .graph-arrow.neutral { fill: var(--strong-line); }
+    .graph-arrow.critical { fill: var(--rose); }
   </style>
 </head>
 <body>
@@ -277,7 +293,8 @@
       async request(method, path, { query = {}, body, signal } = {}) {
         const url = new URL(apiEndpoint + path);
         for (const [key, value] of Object.entries(query)) {
-          if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
+          if (Array.isArray(value)) value.forEach(item => url.searchParams.append(key, item));
+          else if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
         }
         const headers = { Accept: "application/json", "X-Teaching-Actor": `${state.actor.role}:${state.actor.id}` };
         const options = { method, headers, signal, credentials: "same-origin" };
@@ -374,6 +391,8 @@
       { id: "profiles", name: "学生档案与排名", short: "档案", roles: ["student", "admin"], help: "成长记录、项目绩点与违纪记录" },
       { id: "support", name: "答疑与课外辅导", short: "答疑", roles: ["teacher", "student"], help: "教学班提问、答复与参与记录" },
       { id: "evaluations", name: "教师评教", short: "评教", roles: ["student", "admin"], help: "提交评价与教师评教汇总" },
+      { id: "curriculum", name: "培养方案与先修图", short: "先修", roles: ["teacher", "student", "admin"], help: "拓扑修读顺序、关键路径和补修路径" },
+      { id: "analytics", name: "课程大纲与成绩矩阵", short: "分析", roles: ["admin"], help: "课程知识结构和全校成绩分布" },
       { id: "notices", name: "教学通知", short: "通知", roles: ["teacher", "student", "admin"], help: "站内通知与模拟邮件递送" }
     ];
     const byId = id => document.getElementById(id);
@@ -687,7 +706,8 @@
         idText(studentId(row)), str(studentName(row)), str(fixed(score(row, "regular"))), gradeMark(score(row, "total")),
         idText(row.recorded_by ?? row.updated_by ?? row.teacher_id ?? row.grade?.recorded_by), action("录入 / 更新", "edit-grade", index)
       ]);
-      return section(mode === "score" ? `总评等于 ${exact}` : ranking ? "总评排行榜" : "成绩花名册",
+      const advanced = await gradeTools(context);
+      return advanced + section(mode === "score" ? `总评等于 ${exact}` : ranking ? "总评排行榜" : "成绩花名册",
         table("成绩列表", [...(ranking ? [["名次", "num"]] : []), ["学号"], ["姓名"], ["平时分", "num"],
           ["总评", "num"], ["录入教师"], ["操作"]], rows, mode === "score" ? "未找到相同总评分数" : "暂无成绩记录"), controls);
     }
@@ -721,10 +741,17 @@
         state.lesson = lessonId(list[index]);
         loadView();
       });
+      register(context, "roll-call", () => toolForm("课堂轮值点名", [
+        field("offset", "起始偏移", { number: "integer", min: 0, max: 1000000, required: true, value: "0" }),
+        field("step", "轮转步长", { number: "integer", min: 1, max: 1000000, required: true, value: "1" }),
+        field("count", "点名人数", { number: "integer", min: 1, max: 1000000, required: true, value: "5" })
+      ], body => ApiClient.get(`/offerings/${encode(offering)}/roll-call`, body, signal),
+        data => dsMeta(data.ds_meta) + table("轮值名单", [["顺序"], ["学号"], ["姓名"]],
+          data.students.map((person, i) => [idText(i + 1), idText(studentId(person)), str(studentName(person))])), "生成名单"));
       const lessonsPanel = section("授课课次", table("授课课次", [["课次编号"], ["日期"], ["授课主题"], ["教师工号"], ["操作"]],
         list.map((row, i) => [idText(lessonId(row)), idText(row.date), str(row.topic), idText(row.teacher_id),
           button(selectedId === lessonId(row) ? "点名中" : "点名", `data-action="select-lesson" data-index="${i}" aria-pressed="${selectedId === lessonId(row)}"`, "btn-small")
-        ]), "尚未创建课次"), action("创建课次", "new-lesson", undefined, "btn-strong"));
+        ]), "尚未创建课次"), `<div class="tools">${action("轮值点名", "roll-call")}${action("创建课次", "new-lesson", undefined, "btn-strong")}</div>`);
       if (!selectedId) return lessonsPanel;
       const [roster, marked] = await Promise.all([ApiClient.roster(offering, signal), ApiClient.lessonAttendance(selectedId, signal)]);
       const byStudent = new Map(array(marked, "attendance", "records").map(row => [studentId(row), row.status]));
@@ -816,17 +843,32 @@
       const currentId = hwId(selected);
       const submissions = array(await ApiClient.submissions(currentId, signal), "submissions");
       const isOwner = (selected.teacher_id ?? selected.created_by) === actor.id;
-      register(context, "review-homework", i => {
-        const row = submissions[i];
+      const reviewChain = isOwner ? await optional(
+        () => ApiClient.get(`/homeworks/${encode(currentId)}/review-chain`, {}, signal), null) : null;
+      const links = new Map((reviewChain?.rows ?? submissions).map(row => [studentId(row), row]));
+      function showReview(id) {
+        const row = links.get(id);
         if (!isOwner || !row) return;
-        formDialog("批改作业", [
+        const body = formDialog("批改作业", [
           field("score", "分数", { number: "decimal", min: 0, max: 100, required: true, value: formScore(value(row, "score", "review_score")) }),
           field("feedback", "评语", { type: "textarea", value: row.feedback ?? "" })
-        ], body => ApiClient.review(currentId, { ...body, student_id: studentId(row), teacher_id: actor.id }), {
-          caption: `${studentId(row)} · ${currentId}`, saved: "作业批改已保存",
-          note: "首次批改后，该学生在本教学班的平时分由后端按全部已批改作业的等权平均分重算。"
+        ], values => ApiClient.review(currentId, { ...values, student_id: id, teacher_id: actor.id }), {
+          caption: `${id} · ${currentId}`, saved: "作业批改已保存",
+          note: "首次批改后，平时分按已批改作业的等权平均分重算。",
+          extra: `<p class="pre">${esc(row.content ?? "")}</p><div class="tools">
+            ${button("上一份", `data-review="previous"${row.previous_student_id ? "" : " disabled"}`, "btn-small")}
+            ${button("下一份", `data-review="next"${row.next_student_id ? "" : " disabled"}`, "btn-small")}
+            ${dsMeta(reviewChain?.ds_meta)}</div>`,
+          afterSave(response) {
+            links.set(id, { ...row, ...(response.submission ?? {}) });
+            if (context.current()) loadView();
+            showReview(id);
+          }
         });
-      });
+        body.querySelector('[data-review="previous"]').addEventListener("click", () => showReview(row.previous_student_id));
+        body.querySelector('[data-review="next"]').addEventListener("click", () => showReview(row.next_student_id));
+      }
+      register(context, "review-homework", i => showReview(studentId(submissions[i])));
       register(context, "read-submission", i => {
         const row = submissions[i];
         if (row) openDetail("作业提交", [["学号", idText(studentId(row))], ["提交类型", str(row.kind)],
@@ -966,7 +1008,8 @@
       const answered = row => row.status === "answered" || Boolean(answerText(row));
       register(context, "new-question", () => formDialog("发起提问", [
         field("title", "标题", { required: true, maxLength: 200 }),
-        field("body", "问题正文", { type: "textarea", required: true })
+        field("body", "问题正文", { type: "textarea", required: true }),
+        field("urgent", "加急", { type: "boolean", help: "加急提问进入教师待答复队列的队首。" })
       ], body => ApiClient.ask({ ...body, offering_id: offering, student_id: actor.id }), { saved: "提问已提交" }));
       register(context, "read-question", i => {
         const row = questions[i];
@@ -985,7 +1028,7 @@
       return section("课程答疑", table("问题列表", [["提问编号"], ["标题"], ["提问学生"], ["提交时间"], ["状态"], ["答复教师"], ["操作"]],
         questions.map((row, i) => [
           idText(value(row, "question_id", "id")), str(row.title), idText(row.student_id), idText(row.submitted_at ?? row.created_at),
-          answered(row) ? "已答复" : "待答复", idText(answerer(row)),
+          answered(row) ? "已答复" : row.urgent ? "加急待答复" : "待答复", idText(answerer(row)),
           `<div class="actions">${action("查看", "read-question", i)}${
             teacher && (!answered(row) || answerer(row) === actor.id)
               ? action(answered(row) ? "更正" : "答复", "answer-question", i) : ""
@@ -1154,16 +1197,306 @@
       if (!selected) return history;
       const statusWords = { delivered: "已递送", simulated: "已模拟发送", sent: "已模拟发送", skipped: "已跳过",
         pending: "待递送", failed: "递送失败" };
-      return readSection(history, () => ApiClient.deliveries(selected, actor.id, signal),
-        delivery => section(`递送与阅读 · ${selected}`, table("通知递送与阅读", [["角色"], ["人员编号"], ["姓名"], ["邮箱"],
+      return readSection(history, () => Promise.all([
+        ApiClient.deliveries(selected, actor.id, signal),
+        optional(() => ApiClient.get(`/notifications/${encode(selected)}/batches`, { staff_id: actor.id }, signal), null)
+      ]), ([delivery, trail]) => (trail ? section("分批发送轨迹", table("循环队列批次",
+        [["批次"], ["front"], ["rear"], ["出队数"]], trail.batches.map(batch =>
+          [idText(batch.batch_index), idText(batch.front), idText(batch.rear), idText(batch.dequeued_count)])), dsMeta(trail.ds_meta)) : "") +
+        section(`递送与阅读 · ${selected}`, table("通知递送与阅读", [["角色"], ["人员编号"], ["姓名"], ["邮箱"],
         ["模拟邮件"], ["原因", "wrap"], ["首次阅读"]], array(delivery, "deliveries", "recipients").map(row => [
         str(labels[row.role] ?? row.role), idText(value(row, "person_id", "recipient_id")), str(row.person_name ?? row.name), str(row.email),
         str(statusWords[row.mail_status ?? row.email_status] ?? row.mail_status ?? row.email_status),
         str(row.reason ?? row.skip_reason ?? row.mail_reason), idText(value(row, "read_at", "first_read_at"))
       ]), "该通知暂无递送记录")));
+
     }
 
-    const renderers = { courses, grades, lessons, homework, profiles, support, evaluations, notices };
+    function dsMeta(meta) {
+      if (!meta) return "";
+      const metrics = Object.entries(meta.metrics ?? {});
+      return `<details class="ds-meta mono"><summary>${esc(meta.structure)} · ${esc(meta.time_complexity)}</summary>
+        ${detailPairs([["算法", esc(meta.algorithm)], ["辅助空间", esc(meta.space_complexity)],
+          ...metrics.map(([key, count]) => [key, esc(count)])])}</details>`;
+    }
+
+    function toolForm(title, specs, run, present, submit = "查询") {
+      const area = showDialog(title, `<form class="form" novalidate>
+        ${specs.map(fieldHTML).join("")}<p class="form-error" role="alert"></p>
+        <div class="form-actions"><button class="btn btn-strong" type="submit">${esc(submit)}</button></div>
+        </form><div class="tool-results" data-result aria-live="polite"></div>`);
+      const form = area.querySelector("form");
+      const output = area.querySelector("[data-result]");
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const body = formValues(form, specs);
+        if (!body) return;
+        const control = form.querySelector("[type=submit]");
+        if (control.disabled) return;
+        control.disabled = true;
+        form.querySelector(".form-error").textContent = "";
+        try {
+          const result = await run(body);
+          if (form.isConnected) output.innerHTML = present(result);
+        } catch (error) {
+          if (form.isConnected) showServerErrors(form, error);
+        } finally { control.disabled = false; }
+      });
+      return form;
+    }
+
+    function academicGradeTable(data) {
+      return dsMeta(data.ds_meta) + table("成绩结果", [["开课编号"], ["学号"], ["姓名"], ["平时分", "num"], ["总评", "num"]],
+        data.rows.map(row => [idText(row.offering_id), idText(studentId(row)), str(studentName(row)), str(fixed(row.regular)), gradeMark(row.total)]));
+    }
+
+    function parseExamInput(text) {
+      const results = Object.create(null);
+      for (const line of text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
+        const match = /^([^=\s]+)\s*=\s*(.+)$/.exec(line);
+        if (!match || Object.hasOwn(results, match[1]) || numberError(match[2], { number: "decimal", min: 0, max: 100, required: true })) {
+          throw new ApiError("期末分格式有误，每行使用学号=分数，分数为 0–100。", { fields: { exam_scores: "请去掉重复学号并核对格式。" } });
+        }
+        results[match[1]] = match[2];
+      }
+      return results;
+    }
+
+    function formulaResult(data) {
+      return strip([["逆波兰式", idText(data.postfix.join(" "))],
+        ["可计算", idText(data.rows.filter(row => row.total != null).length)],
+        ...(data.updated_count === undefined ? [] : [["已更新", idText(data.updated_count)]])]) + dsMeta(data.ds_meta) +
+        table("总评试算", [["学号"], ["学生"], ["总评", "num"], ["缺少变量"]],
+          data.rows.map(row => [idText(studentId(row)), str(studentName(row)), str(fixed(row.total)), idText(row.missing || "—")]));
+    }
+
+    async function openFormula(context) {
+      const path = `/offerings/${encode(context.offering)}/formula`;
+      const saved = await ApiClient.get(path, {}, context.signal);
+      if (!context.current()) return;
+      let savedExpression = saved.expression;
+      let verified;
+      const specs = [
+        field("expression", "总评公式", { required: true, type: "textarea", mono: true, maxLength: 1024,
+          value: savedExpression ?? "", help: "变量为 regular、hw_avg、total_prev、exam。" }),
+        field("exam_scores", "期末分（可选）", { type: "textarea", mono: true, help: "每行填写学号=分数，例如 S001=90.50。" })
+      ];
+      const area = showDialog("总评公式配置与试算", `<form class="form" novalidate>${specs.map(fieldHTML).join("")}
+        <p class="form-error" role="alert"></p><div class="form-actions">
+          ${button("保存公式", 'data-formula="save"')}${button("试算", 'data-formula="preview"')}
+          ${button("应用总评", 'data-formula="apply" disabled', "btn-strong")}</div></form>
+        <div class="tool-results" data-result aria-live="polite"></div>`);
+      const form = area.querySelector("form");
+      const output = area.querySelector("[data-result]");
+      const apply = form.querySelector('[data-formula="apply"]');
+      const controls = [...form.querySelectorAll("button")];
+      let busy = false;
+      const applyReady = () => verified?.expression === savedExpression &&
+        verified?.expression === form.elements.expression.value.trim() &&
+        verified?.exams === form.elements.exam_scores.value.trim();
+      form.addEventListener("submit", event => event.preventDefault());
+      form.addEventListener("input", () => { verified = undefined; apply.disabled = true; });
+      form.addEventListener("click", async event => {
+        const control = event.target.closest("[data-formula]");
+        if (!control || busy) return;
+        const body = formValues(form, specs);
+        if (!body) return;
+        const mode = control.dataset.formula;
+        if (mode === "apply" && !applyReady()) return;
+        form.querySelector(".form-error").textContent = "";
+        busy = true;
+        controls.forEach(button => { button.disabled = true; });
+        try {
+          if (mode === "save") {
+            const response = await ApiClient.post(path, { expression: body.expression });
+            if (!form.isConnected) return;
+            savedExpression = response.expression;
+            verified = undefined;
+            output.innerHTML = dsMeta(response.ds_meta);
+            toast("总评公式已保存");
+          } else {
+            const exams = body.exam_scores ?? "";
+            const payload = { exam_scores: parseExamInput(exams) };
+            if (mode === "preview") payload.expression = body.expression;
+            else payload.expected_expression = body.expression;
+            const response = await ApiClient.post(path + "/" + mode, payload);
+            if (!form.isConnected) return;
+            output.innerHTML = formulaResult(response);
+            verified = mode === "preview" ? { expression: body.expression, exams } : undefined;
+            if (mode === "apply" && context.current()) loadView();
+          }
+        } catch (error) {
+          verified = undefined;
+          if (form.isConnected) showServerErrors(form, error);
+        } finally {
+          busy = false;
+          controls.forEach(button => { button.disabled = false; });
+          apply.disabled = !applyReady();
+        }
+      });
+    }
+
+    async function gradeTools(context) {
+      const { offering, signal } = context;
+      const path = `/offerings/${encode(offering)}`;
+      const history = await optional(() => ApiClient.get("/grades/history", { offering_id: offering }, signal), null);
+      if (!history) return "";
+      for (const [direction, name] of [["undo", "撤销"], ["redo", "重做"]]) {
+        register(context, direction, async (_, trigger) => {
+          trigger.disabled = true;
+          try {
+            await ApiClient.post("/grades/" + direction, { offering_id: offering });
+            toast(name + "成功");
+            if (context.current()) loadView();
+          } finally { trigger.disabled = false; }
+        });
+      }
+      register(context, "grade-formula", () => openFormula(context));
+      register(context, "grade-range", () => toolForm("总评分数区间", [
+        field("low", "最低分", { number: "decimal", min: 0, max: 100, required: true, value: "80" }),
+        field("high", "最高分", { number: "decimal", min: 0, max: 100, required: true, value: "90" })
+      ], body => ApiClient.get(path + "/grade-range", body, signal), academicGradeTable));
+      register(context, "merge-classes", () => toolForm("双班成绩单归并", [
+        field("offering_b", "另一个开课编号", { required: true, mono: true, maxLength: 80 }),
+        field("order", "排序规则", { options: [["student", "按学号"], ["total", "按总评降序"]] })
+      ], body => ApiClient.get("/offerings/merge", { ...body, offering_a: offering }, signal), academicGradeTable, "归并"));
+      register(context, "huffman", async () => {
+        const data = await ApiClient.get("/analytics/huffman-tiers", { offering_id: offering }, signal);
+        if (!context.current()) return;
+        showDialog("哈夫曼绩点档位", strip([["带权路径长度 WPL", idText(data.wpl)],
+          ["平均路径长度", idText(fixed(data.average_depth))], ["顺序判断平均比较数", idText(fixed(data.sequential_average))]]) +
+          dsMeta(data.ds_meta) + table("绩点频度", [["绩点"], ["频数", "num"], ["路径长度", "num"]],
+            data.tiers.map(tier => [idText(tier.label), idText(tier.frequency), idText(tier.depth)])) +
+          `<details class="ds-meta"><summary>查看树结点</summary>${table("树结点", [["结点"], ["权重"], ["左孩子"], ["右孩子"]],
+            data.nodes.map((node, id) => [idText(id), idText(node.weight), idText(node.left), idText(node.right)]))}</details>`);
+      });
+      return `<div class="academic-tools tools">
+        ${button(`撤销 ${history.undo_depth}`, `data-action="undo"${history.undo_depth ? "" : " disabled"}`, "btn-small mono")}
+        ${button(`重做 ${history.redo_depth}`, `data-action="redo"${history.redo_depth ? "" : " disabled"}`, "btn-small mono")}
+        ${action("总评公式", "grade-formula")}${action("AVL 区间", "grade-range")}${action("双班归并", "merge-classes")}
+        ${action("哈夫曼绩点", "huffman")}${dsMeta(history.ds_meta)}</div>`;
+    }
+
+    function curriculumGraph(graph, schedule, selected, highlight) {
+      const layers = new Map();
+      const nodes = graph.nodes.map((node, i) => {
+        const row = layers.get(node.layer) ?? 0;
+        layers.set(node.layer, row + 1);
+        return { ...node, i, x: (node.layer - 1) * 218 + 20, y: row * 74 + 18 };
+      });
+      const lookup = new Map(nodes.map(node => [node.course_id, node]));
+      const critical = new Set(schedule.activities.filter(edge => edge.critical).map(edge => edge.from + "/" + edge.to));
+      const width = Math.max(640, ...nodes.map(node => node.x + 201));
+      const height = Math.max(120, ...nodes.map(node => node.y + 69));
+      const lines = graph.edges.map(edge => {
+        const from = lookup.get(edge.prereq_course_id), to = lookup.get(edge.course_id);
+        if (!from || !to) return "";
+        const start = from.x + 175, end = to.x - 7, mid = (start + end) / 2;
+        const mark = highlight && critical.has(edge.prereq_course_id + "/" + edge.course_id) ? "critical" : "neutral";
+        return `<path class="graph-edge ${mark}" d="M${start} ${from.y + 23} C${mid} ${from.y + 23},${mid} ${to.y + 23},${end} ${to.y + 23}" marker-end="url(#arrow-${mark})"/>`;
+      }).join("");
+      return `<div class="graph-scroll"><svg class="curriculum-graph" width="${width}" height="${height}" role="group" aria-label="课程先修图">
+        <defs>${["neutral", "critical"].map(mark => `<marker id="arrow-${mark}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path class="graph-arrow ${mark}" d="M0 0 L6 3 L0 6 Z"/></marker>`).join("")}</defs>
+        ${lines}${nodes.map(node => {
+          const name = node.name.length > 12 ? node.name.slice(0, 12) + "…" : node.name;
+          return `<g class="graph-node${node.course_id === selected ? " selected" : ""}" data-action="graph-course" data-index="${node.i}"
+            tabindex="0" role="button" aria-label="${esc(node.course_id + " " + node.name)}" transform="translate(${node.x} ${node.y})">
+            <title>${esc(node.name)}</title><rect width="175" height="46" rx="2"/><text x="10" y="17" class="mono">${esc(node.course_id)}</text>
+            <text x="10" y="35">${esc(name)}</text></g>`;
+        }).join("")}</svg></div>`;
+    }
+
+    const orderText = items => `<p class="mono sequence">${esc(items.join(" → ") || "—")}</p>`;
+
+    async function curriculum(context) {
+      const { actor, signal } = context;
+      const [graph, critical] = await Promise.all([ApiClient.get("/curriculum/graph", {}, signal), ApiClient.get("/curriculum/critical-path", {}, signal)]);
+      const selected = prefer("graphCourse", graph.nodes.find(row => row.course_id === "CS101")?.course_id ?? graph.nodes[0]?.course_id);
+      const highlight = prefer("graphHighlight", "off") === "on";
+      register(context, "graph-course", index => {
+        state.options.graphCourse = graph.nodes[index]?.course_id;
+        loadView();
+      });
+      register(context, "highlight-critical", () => {
+        state.options.graphHighlight = highlight ? "off" : "on";
+        loadView();
+      });
+      const courseOptions = graph.nodes.map(row => [row.course_id, `${row.course_id} · ${row.name}`]);
+      register(context, "prereq-add", () => formDialog("添加课程先修关系", [
+        field("prereq_course_id", "先修课程", { options: courseOptions, value: selected }),
+        field("course_id", "后续课程", { options: courseOptions, value: graph.nodes.find(row => row.course_id !== selected)?.course_id }),
+        field("duration_terms", "先修时长（学期）", { number: "integer", min: 1, max: 100, required: true, value: "1" })
+      ], body => ApiClient.post("/curriculum/prerequisites", body), { saved: "已添加先修关系" }));
+      register(context, "learning-path", () => {
+        const fields = [field("target_course_id", "目标课程", { options: courseOptions, value: selected })];
+        if (actor.role === "admin") fields.push(field("student_id", "学生学号", { required: true, value: "S001", mono: true }));
+        if (actor.role === "teacher") fields.push(field("completed_courses", "已通过课程（逗号分隔）", { mono: true }));
+        toolForm("最少补修学分路径", fields, body => {
+          const query = { target_course_id: body.target_course_id };
+          if (actor.role === "student") query.student_id = actor.id;
+          else if (actor.role === "admin") query.student_id = body.student_id;
+          else query.completed = (body.completed_courses ?? "").split(/[,，]/).map(id => id.trim()).filter(Boolean);
+          return ApiClient.get("/curriculum/learning-path", query, signal);
+        }, data => strip([["路径学分", idText(fixed(data.credits))]]) + orderText(data.path) +
+          `<p class="hint">目标课程的其他未修先修课也须满足。</p>` +
+          detailPairs([["全部未修先修课", idText(data.outstanding_prerequisites.join("、") || "—")]]) + dsMeta(data.ds_meta));
+      });
+      const tools = `<div class="tools">${dsMeta(graph.ds_meta)}
+        ${button("高亮关键路径", `data-action="highlight-critical" aria-pressed="${highlight}"`, "btn-small")}
+        ${action("查询补修路径", "learning-path")}
+        ${actor.role === "admin" ? action("添加先修关系", "prereq-add", undefined, "btn-strong") : ""}</div>`;
+      const graphPanel = section("先修图", curriculumGraph(graph, critical, selected, highlight) + orderText(graph.order), tools);
+      const dependency = selected ? await ApiClient.get("/curriculum/dependencies", { course_id: selected }, signal) : null;
+      const related = dependency ? section(`课程依赖 · ${selected}`, table("课程依赖", [["方向与算法"], ["课程顺序", "wrap"]],
+        [["前置 DFS", dependency.prerequisites_dfs], ["前置 BFS", dependency.prerequisites_bfs], ["后续 DFS", dependency.unlocks_dfs],
+         ["后续 BFS", dependency.unlocks_bfs]].map(([label, values]) => [esc(label), idText(values.join(" → ") || "—")])), dsMeta(dependency.ds_meta)) : "";
+      const schedule = section("关键路径", strip([["先修网最短周期（学期）", idText(critical.minimum_terms)]]) + orderText(critical.path) +
+        table("课程最早与最迟时点", [["课程编号"], ["ve"], ["vl"], ["余量"]], critical.vertices.map(row =>
+          [idText(row.course_id), idText(row.ve), idText(row.vl), idText(row.slack)])) +
+        table("先修活动时间", [["前置"], ["后续"], ["e"], ["l"], ["余量"]], critical.activities.map(row =>
+          [idText(row.from), idText(row.to), idText(row.e), idText(row.l), idText(row.slack)])), dsMeta(critical.ds_meta));
+      return graphPanel + related + schedule;
+    }
+
+    async function analytics(context) {
+      const { signal } = context;
+      const transposed = prefer("matrixTranspose", "0") === "1";
+      const graph = await ApiClient.get("/curriculum/graph", {}, signal);
+      const course = prefer("outlineCourse", graph.nodes.find(row => row.course_id === "CS101")?.course_id ?? graph.nodes[0]?.course_id);
+      const [outline, matrix] = await Promise.all([
+        course ? ApiClient.get(`/courses/${encode(course)}/outline`, {}, signal) : null,
+        ApiClient.get("/analytics/grade-matrix", { transpose: transposed ? "1" : "0" }, signal)
+      ]);
+      const links = prefer("outlineStyle", "tree") === "links";
+      const iterative = prefer("outlineTraversal", "recursive") === "iterative";
+      const picker = `<form class="inline-form" data-inline="outline-course"><label for="outline-course">课程</label>
+        <select id="outline-course" class="field-control mono" name="course_id">${graph.nodes.map(row =>
+          `<option value="${esc(row.course_id)}"${row.course_id === course ? " selected" : ""}>${esc(row.course_id + " · " + row.name)}</option>`).join("")}</select>
+        <button class="btn btn-small" type="submit">打开</button></form>`;
+      const tools = `<div class="tools">${picker}${segment("outlineStyle", [["tree", "多叉大纲"], ["links", "孩子兄弟链接"]], links ? "links" : "tree")}
+        ${segment("outlineTraversal", [["recursive", "递归"], ["iterative", "栈遍历"]], iterative ? "iterative" : "recursive")}${dsMeta(outline?.ds_meta)}</div>`;
+      const depth = new Map();
+      const outlinePanel = outline ? table("课程知识大纲", [["结点"], ["知识点", "wrap"], ["学时", "num"],
+        ...(links ? [["首孩子"], ["下一兄弟"]] : [])], outline.nodes.map(row => {
+          const level = row.parent_id ? (depth.get(row.parent_id) ?? 0) + 1 : 0;
+          depth.set(row.node_id, level);
+          return [idText(row.node_id), links ? str(row.title) : `<span style="padding-left:${Math.min(level, 12) * 12}px">${str(row.title)}</span>`,
+            idText(row.hours), ...(links ? [idText(row.first_child || "—"), idText(row.next_sibling || "—")] : [])];
+        }), "该课程尚无大纲") + detailPairs([["先根 DLR", orderText(iterative ? outline.iterative_preorder : outline.preorder)],
+          ["后根 LDR", orderText(iterative ? outline.iterative_postorder : outline.postorder)]]) : empty("暂无课程");
+      const axis = transposed ? ["课程", "学生"] : ["学生", "课程"];
+      return section("课程知识大纲", outlinePanel, tools) + section("全校成绩矩阵",
+        strip([["方向", idText(axis.join(" × "))], ["矩阵大小", idText(`${matrix.rows.length} × ${matrix.columns.length}`)],
+          ["三元组", idText(matrix.triples.length)], ["稀疏因子 δ", idText(fixed(matrix.density, 4))]]) +
+        table("成绩三元组", [[axis[0]], [axis[1]], ["总评", "num"]], matrix.triples.map(row =>
+          [idText(matrix.rows[row.row]), idText(matrix.columns[row.col]), gradeMark(row.value)])) +
+        (transposed ? `<details class="ds-meta"><summary>查看 num / cpot</summary>${table("转置诊断",
+          [["转置前课程列"], ["num", "num"], ["cpot", "num"]], matrix.num.map((count, i) =>
+            [idText(matrix.rows[i]), idText(count), idText(matrix.cpot[i])]))}</details>` : ""),
+        `<div class="tools">${dsMeta(matrix.ds_meta)}${segment("matrixTranspose", [["0", "按学生行"], ["1", "快速转置"]], transposed ? "1" : "0")}</div>`);
+    }
+
+    const renderers = { courses, grades, lessons, homework, profiles, support, evaluations, notices, curriculum, analytics };
     const formScore = number => number == null || fixed(number) === "—" ? "" : fixed(number);
     const field = (name, label, properties = {}) => ({ name, label, ...properties });
     const numberError = (val, rule) => {
@@ -1185,7 +1518,8 @@
           <div class="check-list">${options.map(([id, text]) => `<label><input type="checkbox" name="${name}" value="${esc(id)}">
             <span class="mono">${esc(text)}</span></label>`).join("") || '<span class="hint">暂无可选学生</span>'}</div>${error}</fieldset>`;
       }
-      const control = options ? `<select ${style} ${attributes}>${options.map(([key, text]) =>
+      const control = type === "boolean" ? `<input type="checkbox" ${attributes}${value ? " checked" : ""}>`
+        : options ? `<select ${style} ${attributes}>${options.map(([key, text]) =>
         `<option value="${esc(key)}"${key === value ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>`
         : type === "textarea" ? `<textarea ${style} ${attributes} rows="4">${esc(value)}</textarea>`
         : `<input ${style} ${attributes} type="${type ?? "text"}" value="${esc(value)}"${number ? ` inputmode="${number === "integer" ? "numeric" : "decimal"}"` : ""}>`;
@@ -1228,6 +1562,7 @@
         const { name, type, required, number } = spec;
         const row = form.querySelector(`[data-field="${name}"]`);
         if (row.hidden || spec.disabled) continue;
+        if (type === "boolean") { body[name] = data.has(name); continue; }
         const checked = type === "checks";
         const raw = checked ? data.getAll(name) : String(data.get(name) ?? "").trim();
         let error = "";
@@ -1254,18 +1589,23 @@
       byId("dialog-body").replaceChildren();
     }
     function showDialog(title, html) {
-      closeDialog({ force: true });
+      const dialog = byId("dialog");
+      const wasOpen = dialog.open;
+      activeDialog?.onClose?.();
+      activeDialog = null;
       byId("dialog-title").textContent = title;
-      byId("dialog-body").innerHTML = html;
-      byId("dialog").showModal();
-      return byId("dialog-body");
+      const content = byId("dialog-body");
+      content.innerHTML = html;
+      if (!wasOpen) dialog.showModal();
+      else content.querySelector("input:not(:disabled), textarea:not(:disabled), button:not(:disabled)")?.focus();
+      return content;
     }
     function openDetail(title, entries, body, extra = []) {
       showDialog(title, detailPairs(entries) + `<p class="pre detail-body">${esc(body || "—")}</p>` +
         extra.map(([heading, text]) => `<section class="detail-body"><h3>${esc(heading)}</h3><p class="pre">${esc(text)}</p></section>`).join(""));
     }
     function formDialog(title, specs, save, options = {}) {
-      const { caption, saved = "已保存", note, submit = "保存", extra = "", onChange, onClose, holdSubmit = false } = options;
+      const { caption, saved = "已保存", note, submit = "保存", extra = "", onChange, onClose, afterSave, holdSubmit = false } = options;
       const dialogContent = showDialog(title, `<form class="form" novalidate>
         ${caption ? `<p class="hint mono">${esc(caption)}</p>` : ""}${note ? `<p class="hint">${esc(note)}</p>` : ""}
         ${specs.map(fieldHTML).join("")}${extra}<div class="form-error" role="alert"></div>
@@ -1297,11 +1637,11 @@
         const controls = [...form.elements].filter(item => !item.disabled && item.tagName !== "FIELDSET");
         controls.forEach(item => { item.disabled = true; });
         try {
-          await save(body);
+          const result = await save(body);
           toast(saved);
           if (activeDialog === instance) {
-            closeDialog({ force: true });
-            loadView();
+            if (afterSave) afterSave(result);
+            else { closeDialog({ force: true }); loadView(); }
           }
         } catch (error) {
           if (activeDialog === instance) showServerErrors(form, error);
@@ -1310,6 +1650,7 @@
           if (activeDialog === instance) controls.forEach(item => { item.disabled = false; });
         }
       });
+      return dialogContent;
     }
 
     const searchInput = byId("search");
@@ -1481,6 +1822,12 @@
       selectOffering(id);
       loadView();
     });
+    byId("content").addEventListener("keydown", event => {
+      if (event.target.matches(".graph-node") && ["Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        viewActions.get("graph-course")?.(Number(event.target.dataset.index));
+      }
+    });
     byId("content").addEventListener("click", async event => {
       const filter = event.target.closest("[data-filter]");
       if (filter) {
@@ -1516,6 +1863,7 @@
           state.options.evaluationKind = input.scope_kind;
           state.options.evaluationId = input.scope_id;
           break;
+        case "outline-course": if (!input.course_id) return; state.options.outlineCourse = input.course_id; break;
         case "notice-id": if (!input.notification_id) return; state.noticeId = input.notification_id; break;
         default: return;
       }

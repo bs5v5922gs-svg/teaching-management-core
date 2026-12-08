@@ -1,10 +1,9 @@
 #include "teaching/grade_book.hpp"
 
 #include "algorithms.hpp"
+#include "academic_rules.hpp"
 
 #include <cstdint>
-#include <map>
-#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -143,7 +142,7 @@ void sortUnique(Rows& rows, Project project, const char* label) {
 }
 
 template <class T, class Project = decltype(by_id)>
-const T& requireId(const std::vector<T>& rows, const std::string& id, const char* label, Project project = by_id) {
+const T& requireId(const ds::SeqList<T>& rows, const std::string& id, const char* label, Project project = by_id) {
     const auto position = findByKey(rows, id, project);
     if (position == rows.end()) {
         throw std::invalid_argument(std::string("unknown ") + label + ": " + id);
@@ -152,7 +151,7 @@ const T& requireId(const std::vector<T>& rows, const std::string& id, const char
 }
 
 template <class T>
-void validateNames(const std::vector<T>& rows, const char* label) {
+void validateNames(const ds::SeqList<T>& rows, const char* label) {
     for (const auto& row : rows) {
         if (row.id.empty() || row.name.empty()) {
             throw std::invalid_argument(std::string(label) + " requires an ID and name");
@@ -161,8 +160,8 @@ void validateNames(const std::vector<T>& rows, const char* label) {
 }
 
 template <class T>
-std::vector<T> matchNames(const std::vector<T>& rows, const detail::SubstringMatcher& matcher) {
-    std::vector<T> matches;
+ds::SeqList<T> matchNames(const ds::SeqList<T>& rows, const detail::SubstringMatcher& matcher) {
+    ds::SeqList<T> matches;
     for (const auto& row : rows) {
         if (matcher.matches(row.name)) {
             matches.push_back(row);
@@ -225,7 +224,7 @@ int roundedAverage(std::int64_t sum, std::int64_t count) {
 
 // 候选人已按编号排列。稳定排序保留并列组内的顺序，缺少分数时留空名次。
 template <class Row, class Points>
-void rankByRoundedPoints(std::vector<Row>& rows, Points points) {
+void rankByRoundedPoints(ds::SeqList<Row>& rows, Points points) {
     detail::mergeSort(rows, [&](const Row& left, const Row& right) {
         return points(right) < points(left);
     });
@@ -238,19 +237,6 @@ void rankByRoundedPoints(std::vector<Row>& rows, Points points) {
     }
 }
 
-int coursePoints(int score_hundredths) {
-    // 上海大学公开本科手册的百分制档位。按分数下限匹配，覆盖两位小数。
-    constexpr std::pair<int, int> scale[]{
-        {9000, 400}, {8500, 370}, {8200, 330}, {7800, 300}, {7500, 270},
-        {7200, 230}, {6800, 200}, {6600, 170}, {6400, 150}, {6000, 100},
-    };
-    for (const auto& [cutoff, points] : scale) {
-        if (score_hundredths >= cutoff) {
-            return points;
-        }
-    }
-    return 0;
-}
 
 }  // namespace
 
@@ -379,7 +365,7 @@ GradeBook::GradeBook(Dataset data) : data_(std::move(data)) {
     }
 
     // 开课编号唯一之外，同一课程、学期和教学班的组合也必须唯一。
-    std::set<std::tuple<std::string, std::string, std::string>> sections;
+    ds::AvlSet<std::tuple<std::string, std::string, std::string>> sections;
     for (const auto& row : data_.offerings) {
         if (row.id.empty() || row.term.empty() || row.section.empty()) {
             throw std::invalid_argument("offering requires an ID, term and section");
@@ -433,6 +419,7 @@ GradeBook::GradeBook(Dataset data) : data_(std::move(data)) {
     for (auto& row : data_.notifications) {
         validateStoredNotification(row);
     }
+    validateAcademicData();
 }
 
 const Person& GradeBook::teacher(const std::string& id) const {
@@ -455,9 +442,9 @@ const Person& GradeBook::profileStaff(const std::string& id) const {
     return requireId(data_.profile_staff, id, "profile staff");
 }
 
-std::vector<Offering> GradeBook::offeringsForTeacher(const std::string& teacher_id) const {
+ds::SeqList<Offering> GradeBook::offeringsForTeacher(const std::string& teacher_id) const {
     teacher(teacher_id);
-    std::vector<Offering> matches;
+    ds::SeqList<Offering> matches;
     for (const auto& row : data_.assignments) {
         if (row.teacher_id == teacher_id) {
             matches.push_back(offering(row.offering_id));
@@ -466,9 +453,9 @@ std::vector<Offering> GradeBook::offeringsForTeacher(const std::string& teacher_
     return matches;
 }
 
-std::vector<Offering> GradeBook::offeringsForStudent(const std::string& student_id) const {
+ds::SeqList<Offering> GradeBook::offeringsForStudent(const std::string& student_id) const {
     student(student_id);
-    std::vector<Offering> matches;
+    ds::SeqList<Offering> matches;
     for (const auto& row : data_.enrollments) {
         if (row.student_id == student_id) {
             matches.push_back(offering(row.offering_id));
@@ -477,9 +464,9 @@ std::vector<Offering> GradeBook::offeringsForStudent(const std::string& student_
     return matches;
 }
 
-std::vector<Offering> GradeBook::offeringsForCourse(const std::string& course_id) const {
+ds::SeqList<Offering> GradeBook::offeringsForCourse(const std::string& course_id) const {
     course(course_id);
-    std::vector<Offering> matches;
+    ds::SeqList<Offering> matches;
     for (const auto& row : data_.offerings) {
         if (row.course_id == course_id) {
             matches.push_back(row);
@@ -488,9 +475,9 @@ std::vector<Offering> GradeBook::offeringsForCourse(const std::string& course_id
     return matches;
 }
 
-std::vector<Person> GradeBook::teachersForOffering(const std::string& offering_id) const {
+ds::SeqList<Person> GradeBook::teachersForOffering(const std::string& offering_id) const {
     offering(offering_id);
-    std::vector<Person> matches;
+    ds::SeqList<Person> matches;
     auto row = detail::lowerBound(data_.assignments, [&](const auto& assignment) {
         return assignment.offering_id < offering_id;
     });
@@ -520,9 +507,9 @@ SearchResult GradeBook::search(std::string_view keyword) const {
             matchNames(data_.courses, matcher)};
 }
 
-std::vector<GradeRow> GradeBook::roster(const std::string& offering_id) const {
+ds::SeqList<GradeRow> GradeBook::roster(const std::string& offering_id) const {
     offering(offering_id);
-    std::vector<GradeRow> rows;
+    ds::SeqList<GradeRow> rows;
     // 在两张有序表中定位该开课的首行，再按学号同时推进。
     auto enrollment = detail::lowerBound(data_.enrollments, [&](const Enrollment& row) {
         return row.offering_id < offering_id;
@@ -543,8 +530,8 @@ std::vector<GradeRow> GradeBook::roster(const std::string& offering_id) const {
     return rows;
 }
 
-std::vector<GradeRow> GradeBook::findTotal(const std::string& offering_id, Score total) const {
-    std::vector<GradeRow> matches;
+ds::SeqList<GradeRow> GradeBook::findTotal(const std::string& offering_id, Score total) const {
+    ds::SeqList<GradeRow> matches;
     for (auto& row : roster(offering_id)) {
         if (row.grade && row.grade->total == total) {
             matches.push_back(std::move(row));
@@ -553,7 +540,7 @@ std::vector<GradeRow> GradeBook::findTotal(const std::string& offering_id, Score
     return matches;
 }
 
-std::vector<GradeRow> GradeBook::rank(const std::string& offering_id) const {
+ds::SeqList<GradeRow> GradeBook::rank(const std::string& offering_id) const {
     auto rows = roster(offering_id);
     // 名单已按学号排列，稳定排序会保留同分学生的学号顺序。
     detail::mergeSort(rows, [](const GradeRow& left, const GradeRow& right) {
@@ -613,9 +600,9 @@ const Lesson& GradeBook::lesson(const std::string& id) const {
     return requireId(data_.lessons, id, "lesson");
 }
 
-std::vector<Lesson> GradeBook::lessonsForOffering(const std::string& offering_id) const {
+ds::SeqList<Lesson> GradeBook::lessonsForOffering(const std::string& offering_id) const {
     offering(offering_id);
-    std::vector<Lesson> lessons;
+    ds::SeqList<Lesson> lessons;
     for (const auto& row : data_.lessons) {
         if (row.offering_id == offering_id) {
             lessons.push_back(row);
@@ -625,7 +612,7 @@ std::vector<Lesson> GradeBook::lessonsForOffering(const std::string& offering_id
     return lessons;
 }
 
-std::vector<ClassAttendanceRow> GradeBook::attendanceForLesson(const std::string& lesson_id) const {
+ds::SeqList<ClassAttendanceRow> GradeBook::attendanceForLesson(const std::string& lesson_id) const {
     const auto& offering_id = lesson(lesson_id).offering_id;
     const auto& records = data_.attendance;
     auto enrollment = detail::lowerBound(data_.enrollments, [&](const Enrollment& row) {
@@ -636,7 +623,7 @@ std::vector<ClassAttendanceRow> GradeBook::attendanceForLesson(const std::string
     });
 
     // 两张表在当前课次对应的范围内均按学号有序，可直接合并。
-    std::vector<ClassAttendanceRow> rows;
+    ds::SeqList<ClassAttendanceRow> rows;
     for (; enrollment != data_.enrollments.end() && enrollment->offering_id == offering_id;
          ++enrollment) {
         std::optional<Attendance> value;
@@ -649,9 +636,9 @@ std::vector<ClassAttendanceRow> GradeBook::attendanceForLesson(const std::string
     return rows;
 }
 
-std::vector<StudentAttendanceRow> GradeBook::attendanceForStudent(const std::string& student_id) const {
+ds::SeqList<StudentAttendanceRow> GradeBook::attendanceForStudent(const std::string& student_id) const {
     student(student_id);
-    std::vector<StudentAttendanceRow> rows;
+    ds::SeqList<StudentAttendanceRow> rows;
     for (const auto& row : data_.lessons) {
         const auto enrollment = findByKey(
             data_.enrollments, std::tie(row.offering_id, student_id), student_key);
@@ -702,9 +689,9 @@ const Homework& GradeBook::homework(const std::string& id) const {
     return requireId(data_.homeworks, id, "homework");
 }
 
-std::vector<Homework> GradeBook::homeworksForOffering(const std::string& offering_id) const {
+ds::SeqList<Homework> GradeBook::homeworksForOffering(const std::string& offering_id) const {
     offering(offering_id);
-    std::vector<Homework> rows;
+    ds::SeqList<Homework> rows;
     for (const auto& row : data_.homeworks) {
         if (row.offering_id == offering_id) {
             rows.push_back(row);
@@ -716,14 +703,14 @@ std::vector<Homework> GradeBook::homeworksForOffering(const std::string& offerin
     return rows;
 }
 
-std::vector<HomeworkRosterRow> GradeBook::homeworkRoster(const std::string& homework_id) const {
+ds::SeqList<HomeworkRosterRow> GradeBook::homeworkRoster(const std::string& homework_id) const {
     const auto& work = homework(homework_id);
     const auto& submissions = data_.submissions;
     auto submission = detail::lowerBound(submissions, [&](const HomeworkSubmission& row) {
         return row.homework_id < homework_id;
     });
     // 作业名单以选课为准，按学号同时扫描该作业的提交记录。
-    std::vector<HomeworkRosterRow> result;
+    ds::SeqList<HomeworkRosterRow> result;
     for (auto& row : roster(work.offering_id)) {
         std::optional<HomeworkSubmission> value;
         if (submission != submissions.end() && submission->homework_id == homework_id &&
@@ -735,9 +722,9 @@ std::vector<HomeworkRosterRow> GradeBook::homeworkRoster(const std::string& home
     return result;
 }
 
-std::vector<StudentHomeworkRow> GradeBook::homeworkForStudent(const std::string& student_id) const {
+ds::SeqList<StudentHomeworkRow> GradeBook::homeworkForStudent(const std::string& student_id) const {
     student(student_id);
-    std::vector<StudentHomeworkRow> rows;
+    ds::SeqList<StudentHomeworkRow> rows;
     for (const auto& work : data_.homeworks) {
         if (findByKey(data_.enrollments, std::tie(work.offering_id, student_id), student_key) ==
             data_.enrollments.end()) {
@@ -869,7 +856,7 @@ void GradeBook::validateHomeworkGrades() const {
         std::int64_t count = 0;
     };
     // 按开课和学号聚合已批改作业，一次扫描即可校验所有自动平时分。
-    std::map<std::pair<std::string, std::string>, Scores> aggregates;
+    ds::AvlMap<std::pair<std::string, std::string>, Scores> aggregates;
     for (const auto& row : data_.submissions) {
         if (row.score) {
             auto& scores = aggregates[{homework(row.homework_id).offering_id, row.student_id}];
@@ -899,13 +886,13 @@ StudentRecord GradeBook::addStudentRecord(StudentRecord row) {
     return row;
 }
 
-std::vector<StudentRecord> GradeBook::studentRecords(
+ds::SeqList<StudentRecord> GradeBook::studentRecords(
     const std::string& student_id, const std::optional<std::string>& staff_id) const {
     if (staff_id) {
         requireProfileStaff(*staff_id);
     }
     student(student_id);
-    std::vector<StudentRecord> rows;
+    ds::SeqList<StudentRecord> rows;
     for (const auto& row : data_.student_records) {
         if (row.student_id == student_id && (staff_id || row.kind != StudentRecordKind::adverse)) {
             rows.push_back(row);
@@ -927,19 +914,19 @@ ProjectGpa GradeBook::projectGpa(const std::string& student_id) const {
     return buildGpaRows({student(student_id)}).front().gpa;
 }
 
-std::vector<Person> GradeBook::rankingStudents(const std::optional<std::string>& offering_id) const {
+ds::SeqList<Person> GradeBook::rankingStudents(const std::optional<std::string>& offering_id) const {
     if (!offering_id) {
         return data_.students;
     }
-    std::vector<Person> students;
+    ds::SeqList<Person> students;
     for (auto& row : roster(*offering_id)) {
         students.push_back(std::move(row.student));
     }
     return students;
 }
 
-std::vector<GpaRankRow> GradeBook::buildGpaRows(const std::vector<Person>& students) const {
-    std::map<std::string, std::map<std::string, Score>> totals;
+ds::SeqList<GpaRankRow> GradeBook::buildGpaRows(const ds::SeqList<Person>& students) const {
+    ds::AvlMap<std::string, ds::AvlMap<std::string, Score>> totals;
     for (const auto& student : students) {
         totals.try_emplace(student.id);
     }
@@ -957,7 +944,7 @@ std::vector<GpaRankRow> GradeBook::buildGpaRows(const std::vector<Person>& stude
         }
     }
 
-    std::vector<GpaRankRow> rows;
+    ds::SeqList<GpaRankRow> rows;
     for (const auto& student : students) {
         ProjectGpa gpa;
         std::int64_t weighted_points = 0;
@@ -968,7 +955,7 @@ std::vector<GpaRankRow> GradeBook::buildGpaRows(const std::vector<Person>& stude
                 gpa.missing_credit_courses.push_back(course_id);
                 continue;
             }
-            weighted_points += static_cast<std::int64_t>(coursePoints(score.hundredths_)) * *credits;
+            weighted_points += static_cast<std::int64_t>(detail::gradeTiers[detail::gradeTier(score.hundredths_)].points) * *credits;
             total_credits += *credits;
         }
         // 缺少任一门有效课程学分时，保留缺项说明，避免输出部分绩点。
@@ -981,7 +968,7 @@ std::vector<GpaRankRow> GradeBook::buildGpaRows(const std::vector<Person>& stude
     return rows;
 }
 
-std::vector<GpaRankRow> GradeBook::gpaRanking(const std::optional<std::string>& offering_id) const {
+ds::SeqList<GpaRankRow> GradeBook::gpaRanking(const std::optional<std::string>& offering_id) const {
     auto rows = buildGpaRows(rankingStudents(offering_id));
     rankByRoundedPoints(rows, [](const GpaRankRow& row) {
         return row.gpa.hundredths;
@@ -989,14 +976,14 @@ std::vector<GpaRankRow> GradeBook::gpaRanking(const std::optional<std::string>& 
     return rows;
 }
 
-std::vector<AdverseRankRow> GradeBook::adverseRanking(
+ds::SeqList<AdverseRankRow> GradeBook::adverseRanking(
     const std::string& staff_id, const std::optional<std::string>& offering_id) const {
     requireProfileStaff(staff_id);
     struct Summary {
         std::optional<RecordSeverity> highest;
         std::size_t count = 0;
     };
-    std::map<std::string, Summary> summaries;
+    ds::AvlMap<std::string, Summary> summaries;
     for (const auto& row : data_.student_records) {
         if (row.kind == StudentRecordKind::adverse) {
             auto& summary = summaries[row.student_id];
@@ -1007,7 +994,7 @@ std::vector<AdverseRankRow> GradeBook::adverseRanking(
         }
     }
 
-    std::vector<AdverseRankRow> rows;
+    ds::SeqList<AdverseRankRow> rows;
     for (auto& student : rankingStudents(offering_id)) {
         const auto found = summaries.find(student.id);
         const auto summary = found == summaries.end() ? Summary{} : found->second;
@@ -1097,9 +1084,9 @@ const Question& GradeBook::questionForTeacher(const std::string& question_id,
     return row;
 }
 
-std::vector<Question> GradeBook::questionsForStudent(const std::string& student_id) const {
+ds::SeqList<Question> GradeBook::questionsForStudent(const std::string& student_id) const {
     student(student_id);
-    std::vector<Question> rows;
+    ds::SeqList<Question> rows;
     for (const auto& row : data_.questions) {
         if (row.student_id == student_id) {
             rows.push_back(row);
@@ -1109,11 +1096,11 @@ std::vector<Question> GradeBook::questionsForStudent(const std::string& student_
     return rows;
 }
 
-std::vector<Question> GradeBook::questionsForTeacher(const std::string& offering_id,
+ds::SeqList<Question> GradeBook::questionsForTeacher(const std::string& offering_id,
                                                      const std::string& teacher_id,
                                                      std::optional<QuestionStatus> status) const {
     requireAssignment(offering_id, teacher_id);
-    std::vector<Question> rows;
+    ds::SeqList<Question> rows;
     for (const auto& row : data_.questions) {
         const auto row_status = row.answer ? QuestionStatus::answered : QuestionStatus::pending;
         if (row.offering_id == offering_id && (!status || status == row_status)) {
@@ -1121,6 +1108,17 @@ std::vector<Question> GradeBook::questionsForTeacher(const std::string& offering
         }
     }
     detail::mergeSort(rows, question_order);
+    ds::Deque<Question> pending;
+    for (auto& row : rows) if (!row.urgent || row.answer) pending.push_back(std::move(row));
+    for (auto i = rows.size(); i > 0; --i) {
+        auto& row = rows[i - 1];
+        if (row.urgent && !row.answer) pending.push_front(std::move(row));
+    }
+    rows.clear();
+    while (!pending.empty()) {
+        rows.push_back(std::move(pending.front()));
+        pending.pop_front();
+    }
     return rows;
 }
 
@@ -1137,7 +1135,7 @@ TutoringSession GradeBook::addTutoring(TutoringSession row) {
 }
 
 TutoringSession GradeBook::editTutoring(const std::string& id, const std::string& teacher_id,
-                                        TutoringDetails details, std::vector<std::string> student_ids) {
+                                        TutoringDetails details, ds::SeqList<std::string> student_ids) {
     const auto position = findByKey(data_.tutoring, id, tutoring_key);
     if (position == data_.tutoring.end()) {
         throw std::invalid_argument("unknown tutoring session: " + id);
@@ -1155,9 +1153,9 @@ TutoringSession GradeBook::editTutoring(const std::string& id, const std::string
     return result;
 }
 
-std::vector<TutoringOverview> GradeBook::tutoringForStudent(const std::string& student_id) const {
+ds::SeqList<TutoringOverview> GradeBook::tutoringForStudent(const std::string& student_id) const {
     student(student_id);
-    std::vector<TutoringOverview> rows;
+    ds::SeqList<TutoringOverview> rows;
     for (const auto& row : data_.tutoring) {
         const auto position = detail::lowerBound(row.student_ids, [&](const std::string& id) {
             return id < student_id;
@@ -1170,10 +1168,10 @@ std::vector<TutoringOverview> GradeBook::tutoringForStudent(const std::string& s
     return rows;
 }
 
-std::vector<TutoringSession> GradeBook::tutoringForTeacher(const std::string& offering_id,
+ds::SeqList<TutoringSession> GradeBook::tutoringForTeacher(const std::string& offering_id,
                                                          const std::string& teacher_id) const {
     requireAssignment(offering_id, teacher_id);
-    std::vector<TutoringSession> rows;
+    ds::SeqList<TutoringSession> rows;
     for (const auto& row : data_.tutoring) {
         if (row.overview.offering_id == offering_id) {
             rows.push_back(row);
@@ -1262,9 +1260,9 @@ TeacherEvaluation GradeBook::recordTeacherEvaluation(TeacherEvaluation row) {
     return saved;
 }
 
-std::vector<TeacherEvaluation> GradeBook::evaluationsForStudent(const std::string& student_id) const {
+ds::SeqList<TeacherEvaluation> GradeBook::evaluationsForStudent(const std::string& student_id) const {
     student(student_id);
-    std::vector<TeacherEvaluation> rows;
+    ds::SeqList<TeacherEvaluation> rows;
     for (const auto& row : data_.teacher_evaluations) {
         if (row.student_id == student_id) {
             rows.push_back(row);
@@ -1286,17 +1284,17 @@ TeacherEvaluationSummary GradeBook::teacherEvaluationSummary(
     return position->summary;
 }
 
-std::vector<TeacherEvaluation> GradeBook::evaluationDetails(
+ds::SeqList<TeacherEvaluation> GradeBook::evaluationDetails(
     const std::string& staff_id, const EvaluationScope& scope) const {
     requireProfileStaff(staff_id, "teacher evaluations");
-    std::vector<TeacherEvaluation> rows;
+    ds::SeqList<TeacherEvaluation> rows;
     for (const auto* row : evaluationsInOfferings(evaluationOfferings(scope))) {
         rows.push_back(*row);
     }
     return rows;
 }
 
-std::vector<TeacherEvaluationRankRow> GradeBook::evaluationRanking(
+ds::SeqList<TeacherEvaluationRankRow> GradeBook::evaluationRanking(
     const std::string& staff_id, const EvaluationScope& scope) const {
     requireProfileStaff(staff_id, "teacher evaluations");
     auto rows = buildEvaluationRows(evaluationOfferings(scope));
@@ -1306,7 +1304,7 @@ std::vector<TeacherEvaluationRankRow> GradeBook::evaluationRanking(
     return rows;
 }
 
-std::vector<Offering> GradeBook::evaluationOfferings(const EvaluationScope& scope) const {
+ds::SeqList<Offering> GradeBook::evaluationOfferings(const EvaluationScope& scope) const {
     switch (scope.kind) {
         case EvaluationScopeKind::offering:
             return {offering(scope.id)};
@@ -1316,9 +1314,9 @@ std::vector<Offering> GradeBook::evaluationOfferings(const EvaluationScope& scop
     throw std::invalid_argument("invalid teacher evaluation scope");
 }
 
-std::vector<const TeacherEvaluation*> GradeBook::evaluationsInOfferings(
-    const std::vector<Offering>& offerings) const {
-    std::vector<const TeacherEvaluation*> rows;
+ds::SeqList<const TeacherEvaluation*> GradeBook::evaluationsInOfferings(
+    const ds::SeqList<Offering>& offerings) const {
+    ds::SeqList<const TeacherEvaluation*> rows;
     for (const auto& offering : offerings) {
         auto position = detail::lowerBound(data_.teacher_evaluations, [&](const TeacherEvaluation& row) {
             return row.offering_id < offering.id;
@@ -1331,13 +1329,13 @@ std::vector<const TeacherEvaluation*> GradeBook::evaluationsInOfferings(
     return rows;
 }
 
-std::vector<TeacherEvaluationRankRow> GradeBook::buildEvaluationRows(
-    const std::vector<Offering>& offerings) const {
+ds::SeqList<TeacherEvaluationRankRow> GradeBook::buildEvaluationRows(
+    const ds::SeqList<Offering>& offerings) const {
     struct Totals {
         std::int64_t points = 0;
         std::int64_t count = 0;
     };
-    std::map<std::string, Totals> totals;
+    ds::AvlMap<std::string, Totals> totals;
     for (const auto& offering : offerings) {
         for (const auto& teacher : teachersForOffering(offering.id)) {
             totals.try_emplace(teacher.id);
@@ -1350,7 +1348,7 @@ std::vector<TeacherEvaluationRankRow> GradeBook::buildEvaluationRows(
         ++total.count;
     }
 
-    std::vector<TeacherEvaluationRankRow> rows;
+    ds::SeqList<TeacherEvaluationRankRow> rows;
     for (const auto& [teacher_id, total] : totals) {
         const auto average = total.count > 0
             ? std::optional<int>(roundedAverage(total.points, total.count)) : std::nullopt;
@@ -1359,7 +1357,7 @@ std::vector<TeacherEvaluationRankRow> GradeBook::buildEvaluationRows(
     return rows;
 }
 
-std::vector<Offering> GradeBook::offeringsInCourseOrder(const std::optional<std::string>& course_id) const {
+ds::SeqList<Offering> GradeBook::offeringsInCourseOrder(const std::optional<std::string>& course_id) const {
     auto rows = course_id ? offeringsForCourse(*course_id) : data_.offerings;
     detail::mergeSort(rows, [](const Offering& left, const Offering& right) {
         return std::tie(left.course_id, left.id) < std::tie(right.course_id, right.id);
@@ -1367,8 +1365,8 @@ std::vector<Offering> GradeBook::offeringsInCourseOrder(const std::optional<std:
     return rows;
 }
 
-std::vector<CoursePersonRow> GradeBook::teachersByCourse(const std::optional<std::string>& course_id) const {
-    std::vector<CoursePersonRow> rows;
+ds::SeqList<CoursePersonRow> GradeBook::teachersByCourse(const std::optional<std::string>& course_id) const {
+    ds::SeqList<CoursePersonRow> rows;
     for (const auto& offering : offeringsInCourseOrder(course_id)) {
         for (auto& teacher : teachersForOffering(offering.id)) {
             rows.push_back({offering, std::move(teacher)});
@@ -1377,8 +1375,8 @@ std::vector<CoursePersonRow> GradeBook::teachersByCourse(const std::optional<std
     return rows;
 }
 
-std::vector<CoursePersonRow> GradeBook::studentsByCourse(const std::optional<std::string>& course_id) const {
-    std::vector<CoursePersonRow> rows;
+ds::SeqList<CoursePersonRow> GradeBook::studentsByCourse(const std::optional<std::string>& course_id) const {
+    ds::SeqList<CoursePersonRow> rows;
     for (const auto& offering : offeringsInCourseOrder(course_id)) {
         for (auto& student : rankingStudents(offering.id)) {
             rows.push_back({offering, std::move(student)});
@@ -1396,15 +1394,15 @@ void GradeBook::validateTeacherEvaluation(const TeacherEvaluation& row) const {
     validateTimestamp(row.updated_at, true, "evaluation time");
 }
 
-std::vector<NotificationDelivery> GradeBook::buildNotificationDeliveries(const NotificationTarget& target) const {
+ds::SeqList<NotificationDelivery> GradeBook::buildNotificationDeliveries(const NotificationTarget& target) const {
     notificationAudienceName(target.audience);
     const auto offering_id = target.offering_id.empty() ? std::nullopt
                                                        : std::optional<std::string>(target.offering_id);
     if (offering_id) {
         offering(*offering_id);
     }
-    std::vector<NotificationDelivery> deliveries;
-    const auto appendRecipients = [&](RecipientRole role, const std::vector<Person>& people) {
+    ds::SeqList<NotificationDelivery> deliveries;
+    const auto appendRecipients = [&](RecipientRole role, const ds::SeqList<Person>& people) {
         for (const auto& person : people) {
             NotificationRecipient recipient{role, person.id};
             const auto contact = findByKey(data_.notification_contacts, recipient_key(recipient), contact_key);
@@ -1452,7 +1450,7 @@ Notification GradeBook::publishNotification(NotificationMessage message) {
         throw std::invalid_argument("notification has no recipients");
     }
     // 这里固定名单和邮箱，后续查收不再重新计算目标范围。
-    Notification saved{std::move(message), std::move(deliveries)};
+    auto saved = queuedNotification(std::move(message), std::move(deliveries));
     data_.notifications.insert(position, saved);
     return saved;
 }
@@ -1462,9 +1460,9 @@ const Notification& GradeBook::notificationForStaff(const std::string& staff_id,
     return requireId(data_.notifications, id, "notification", notification_key);
 }
 
-std::vector<NotificationMessage> GradeBook::notificationsPublishedBy(const std::string& staff_id) const {
+ds::SeqList<NotificationMessage> GradeBook::notificationsPublishedBy(const std::string& staff_id) const {
     requireProfileStaff(staff_id, "notifications");
-    std::vector<NotificationMessage> messages;
+    ds::SeqList<NotificationMessage> messages;
     for (const auto& notice : data_.notifications) {
         if (notice.message.publisher_id == staff_id) {
             messages.push_back(notice.message);
@@ -1479,10 +1477,10 @@ std::vector<NotificationMessage> GradeBook::notificationsPublishedBy(const std::
     return messages;
 }
 
-std::vector<NotificationInboxRow> GradeBook::notificationInbox(
+ds::SeqList<NotificationInboxRow> GradeBook::notificationInbox(
     const NotificationRecipient& recipient, std::optional<bool> read) const {
     requireNotificationRecipient(recipient);
-    std::vector<NotificationInboxRow> rows;
+    ds::SeqList<NotificationInboxRow> rows;
     for (const auto& row : data_.notifications) {
         const auto delivery = findByKey(row.deliveries, recipient_key(recipient), delivery_key);
         if (delivery != row.deliveries.end() && (!read || *read == !delivery->read_at.empty())) {
@@ -1603,6 +1601,12 @@ void GradeBook::requireEnrollment(const std::string& offering_id, const std::str
         data_.enrollments.end()) {
         throw std::invalid_argument("student " + student_id + " is not enrolled in " + offering_id);
     }
+}
+
+void GradeBook::validateFormulaRecord(const GradeFormula& formula) const {
+    offering(formula.offering_id);
+    requireAssignment(formula.offering_id, formula.updated_by);
+    validateTimestamp(formula.updated_at, true, "formula update time");
 }
 
 void GradeBook::requireAssignment(const std::string& offering_id, const std::string& teacher_id) const {

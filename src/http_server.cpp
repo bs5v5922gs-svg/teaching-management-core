@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 #include <random>
 #include <sstream>
 
@@ -52,6 +53,9 @@ ApiError businessError(const std::invalid_argument& error) {
     if (message.substr(0, 7) == "unknown") return {404, error.what()};
     if (message.find("regular grade is calculated") != std::string_view::npos) {
         return {422, "平时分已由批改作业接管。", "regular"};
+    }
+    if (message.find("成绩已被其他操作更新") == 0 || message.find("已保存公式发生变化") == 0) {
+        return {409, error.what()};
     }
     if (message.find("not assigned") != std::string_view::npos ||
         message.find("not enrolled") != std::string_view::npos ||
@@ -156,7 +160,7 @@ void requireActor(const Actor& actor, Role role, const std::string& id) {
     if (id != actor.id) throw ApiError(403, "请求中的人员编号与当前角色不一致。");
 }
 
-std::vector<Offering> visibleOfferings(const GradeBook& book, const Actor& actor) {
+ds::SeqList<Offering> visibleOfferings(const GradeBook& book, const Actor& actor) {
     switch (actor.role) {
         case Role::admin: return book.offerings();
         case Role::teacher: return book.offeringsForTeacher(actor.id);
@@ -183,6 +187,51 @@ Json rowsJson(const Rows& rows, Encode encode) {
     Json result = Json::array();
     for (const auto& row : rows) result.push_back(encode(row));
     return result;
+}
+
+template<class T>
+Json listJson(const ds::SeqList<T>& rows) {
+    return rowsJson(rows, [](const T& row) { return Json(row); });
+}
+
+template<class T>
+Json indexJson(T index, T none) { return index == none ? Json(nullptr) : Json(index); }
+
+Json withMeta(Json data, const char* structure, const char* algorithm,
+              const char* time, const char* space, Json metrics = Json::object()) {
+    data["ds_meta"] = {{"structure", structure}, {"algorithm", algorithm},
+                       {"time_complexity", time}, {"space_complexity", space}, {"metrics", std::move(metrics)}};
+    return data;
+}
+
+std::size_t sizeQuery(const Request& request, const char* name, std::size_t fallback) {
+    const auto value = query(request, name);
+    if (!value) return fallback;
+    std::size_t result = 0;
+    const auto* end = value->data() + value->size();
+    const auto parse = std::from_chars(value->data(), end, result);
+    if (parse.ec != std::errc{} || parse.ptr != end) throw ApiError(422, "请输入非负整数。", name);
+    return result;
+}
+
+Json graphMetrics(const ds::GraphStats& stats) {
+    return {{"visited", stats.visited}, {"edges_examined", stats.edges_examined}, {"relaxations", stats.relaxations}};
+}
+
+Json historyJson(GradeHistoryDepth depth) {
+    const Json counts{{"undo_depth", depth.undo_depth}, {"redo_depth", depth.redo_depth}, {"remaining", depth.remaining}};
+    return withMeta(counts, "对顶共享栈", "撤销与重做", "O(1) 栈操作，另计 CSV 写入", "O(共享容量)", counts);
+}
+
+ExamScores examScores(const Json& body) {
+    ExamScores scores;
+    const auto values = body.find("exam_scores");
+    if (values == body.end()) return scores;
+    if (!values->is_object()) throw ApiError(422, "期末分须按学号填写。", "exam_scores");
+    for (auto item = values->begin(); item != values->end(); ++item) {
+        scores.try_emplace(item.key(), inputScore(item.value(), "exam_scores"));
+    }
+    return scores;
 }
 
 template <class Value>
@@ -264,6 +313,7 @@ Json questionJson(const Question& row) {
         result["answer"] = {{"teacher_id", row.answer->teacher_id}, {"body", row.answer->body},
                             {"updated_at", row.answer->updated_at}};
     }
+    if (row.urgent) result["urgent"] = true;
     return result;
 }
 
@@ -281,6 +331,17 @@ Json noticeJson(const NotificationMessage& row) {
     return {{"notification_id", row.id}, {"staff_id", row.publisher_id}, {"unit", row.publishing_unit},
             {"title", row.title}, {"body", row.body}, {"published_at", row.published_at},
             {"offering_id", row.target.offering_id}, {"audience", notificationAudienceName(row.target.audience)}};
+}
+
+Json batchesJson(const ds::SeqList<NotificationBatch>& batches) {
+    auto encoded = rowsJson(batches, [](const NotificationBatch& batch) {
+        return Json{{"batch_index", batch.batch_index}, {"front", batch.front}, {"rear", batch.rear},
+                    {"dequeued_count", batch.dequeued_count}};
+    });
+    std::size_t total = 0;
+    for (const auto& batch : batches) total += batch.dequeued_count;
+    return withMeta({{"batches", std::move(encoded)}}, "循环队列", "分批出队", "O(r)", "O(16) 队列",
+                    {{"capacity", 16}, {"batch_count", batches.size()}, {"dequeued_count", total}});
 }
 
 NotificationTarget noticeTarget(const Json& body) {
@@ -321,6 +382,7 @@ public:
     TeachingApi(httplib::Server& server, const CsvStore& store) : server_(server), store_(store) {}
 
     void registerRoutes() {
+        registerAcademicRoutes();
         registerCoursesAndGrades();
         registerLessonsAndHomework();
         registerProfilesAndSupport();
@@ -330,6 +392,8 @@ public:
 private:
     httplib::Server& server_;
     const CsvStore& store_;
+    std::mutex history_mutex_;
+    ds::AvlMap<std::pair<std::string, std::string>, GradeHistory> histories_;
 
     template <class Handler>
     void dispatch(const Request& request, Response& response, Handler handle) const {
@@ -342,6 +406,10 @@ private:
             writeJson(response, handle(identify(request, book), book));
         } catch (const ApiError& error) {
             writeError(response, error);
+        } catch (const PrerequisiteCycle& error) {
+            writeJson(response, withMeta({{"message", error.what()}, {"cycle_courses", listJson(error.courses)}},
+                "十字链表", "AOV 环检测与强连通分量", "O(V+E) 判环", "O(V+E)",
+                {{"cycle_size", error.courses.size()}}), 400);
         } catch (const std::invalid_argument& error) {
             writeError(response, businessError(error));
         } catch (const std::exception& error) {
@@ -375,6 +443,269 @@ private:
             dispatch(request, response, [&](const Actor& actor, const GradeBook& book) {
                 return handle(request, actor, book, body);
             });
+        });
+    }
+
+    void registerAcademicRoutes() {
+        registerAdvancedGrades();
+        registerCurriculum();
+        registerCourseTools();
+    }
+
+    void registerAdvancedGrades() {
+        get("/offerings/merge", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::teacher);
+            const auto first = requiredQuery(request, "offering_a"), second = requiredQuery(request, "offering_b");
+            requireOffering(book, actor, first);
+            requireOffering(book, actor, second);
+            const auto mode = query(request, "order").value_or("student");
+            if (mode != "student" && mode != "total") throw ApiError(422, "请选择 student 或 total 排序。", "order");
+            const auto merged = book.mergeOfferingGrades(first, second, mode == "total");
+            auto rows = rowsJson(merged.rows, [&](const MergedGradeRow& row) {
+                return gradeRowJson(book, row.offering_id, row.row);
+            });
+            return withMeta({{"rows", std::move(rows)}}, "顺序表", "有序表线性归并", "O(m+n) 归并，另计排序",
+                            "O(m+n)", {{"comparisons", merged.comparisons}, {"rows", merged.rows.size()}});
+        });
+        get("/offerings/([^/]+)/grade-range", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::teacher);
+            const auto id = pathId(request);
+            requireOffering(book, actor, id);
+            const auto low = inputScore(Json(requiredQuery(request, "low")), "low");
+            const auto high = inputScore(Json(requiredQuery(request, "high")), "high");
+            const auto result = book.gradeRange(id, low, high);
+            auto rows = rowsJson(result.rows, [&](const GradeRow& row) { return gradeRowJson(book, id, row); });
+            return withMeta({{"rows", std::move(rows)}}, "AVL", "区间中序查询", "O(log n+k) 查询，O(n log n) 建树", "O(n+k)",
+                {{"height", result.build.height}, {"comparisons", result.query.comparisons},
+                 {"build_comparisons", result.build.comparisons}, {"left_rotations", result.build.left_rotations},
+                 {"right_rotations", result.build.right_rotations}});
+        });
+        get("/offerings/([^/]+)/formula", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::teacher);
+            const auto formula = book.gradeFormula(pathId(request), actor.id);
+            return withMeta({{"expression", formula ? Json(formula->expression) : Json(nullptr)},
+                             {"updated_by", formula ? Json(formula->updated_by) : Json(nullptr)},
+                             {"updated_at", formula ? Json(formula->updated_at) : Json(nullptr)}},
+                            "顺序表", "读取总评公式", "O(log f)", "O(1)");
+        });
+        post("/offerings/([^/]+)/formula", [this](const Request& request, const Actor& actor, const GradeBook&, const Json& body) {
+            requireRole(actor, Role::teacher);
+            const auto saved = store_.setFormula({pathId(request), text(body, "expression"), actor.id, beijingTimeNow()});
+            return withMeta({{"expression", saved.expression}, {"updated_by", saved.updated_by}, {"updated_at", saved.updated_at}},
+                            "顺序栈", "式法校验与中缀转后缀", "O(L) 表达式检查", "O(L)");
+        });
+        post("/offerings/([^/]+)/formula/preview", [](const Request& request, const Actor& actor, const GradeBook& book, const Json& body) {
+            requireRole(actor, Role::teacher);
+            const auto expression = text(body, "expression", false);
+            return formulaPreviewJson(book.previewFormula(pathId(request), actor.id, examScores(body),
+                expression.empty() ? std::nullopt : std::optional<std::string>(expression)));
+        });
+        post("/offerings/([^/]+)/formula/apply", [this](const Request& request, const Actor& actor, const GradeBook&, const Json& body) {
+            requireRole(actor, Role::teacher);
+            const auto id = pathId(request);
+            const auto exams = examScores(body);
+            const std::lock_guard<std::mutex> lock(history_mutex_);
+            const auto expectation = body.contains("expected_expression")
+                ? std::optional<std::string>(text(body, "expected_expression")) : std::nullopt;
+            auto result = store_.applyFormula(id, actor.id, exams, expectation);
+            auto response = formulaPreviewJson(result.preview);
+            response["updated_count"] = result.edits.size();
+            auto& history = histories_[{actor.id, id}];
+            history.remember(std::move(result.edits));
+            response["history"] = historyJson(history.depth());
+            return response;
+        });
+        get("/grades/history", [this](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::teacher);
+            const auto id = requiredQuery(request, "offering_id");
+            requireOffering(book, actor, id);
+            const std::lock_guard<std::mutex> lock(history_mutex_);
+            const auto history = histories_.find({actor.id, id});
+            return historyJson(history == histories_.end() ? GradeHistoryDepth{0, 0, 64} : history->second.depth());
+        });
+        post("/grades/(undo|redo)", [this](const Request& request, const Actor& actor, const GradeBook& book, const Json& body) {
+            requireRole(actor, Role::teacher);
+            const auto id = text(body, "offering_id");
+            requireOffering(book, actor, id);
+            const bool redo = request.matches[1] == "redo";
+            const std::lock_guard<std::mutex> lock(history_mutex_);
+            auto& history = histories_[{actor.id, id}];
+            try {
+                history.restore(redo, [&](const GradeBatch& batch) { store_.restoreGrades(id, actor.id, batch, redo); });
+            } catch (const std::out_of_range& error) {
+                throw ApiError(409, error.what());
+            }
+            return historyJson(history.depth());
+        });
+    }
+
+    static Json formulaPreviewJson(const FormulaPreview& preview) {
+        return withMeta({{"postfix", listJson(preview.postfix)}, {"rows", rowsJson(preview.rows, [](const FormulaRow& row) {
+            auto result = studentJson(row.student);
+            result["total"] = scoreJson(row.result);
+            result["missing"] = row.missing;
+            return result;
+        })}}, "顺序栈", "后缀表达式求值", "O(nL) 求值，另计变量读取", "O(L) 每次求值",
+                         {{"tokens", preview.postfix.size()}, {"steps", preview.steps}});
+    }
+
+    void registerCurriculum() {
+        get("/curriculum/graph", [](const Request&, const Actor&, const GradeBook& book) {
+            const auto plan = book.curriculumTopologicalPlan();
+            const auto& graph = plan.graph;
+            Json nodes = Json::array(), order = Json::array();
+            for (std::size_t index = 0; index < graph.vertices().size(); ++index) {
+                const auto& vertex = graph.vertices()[index];
+                auto node = courseJson(vertex.value);
+                node["layer"] = plan.topology.layers[index] + 1;
+                node["indegree"] = vertex.indegree;
+                node["outdegree"] = vertex.outdegree;
+                nodes.push_back(std::move(node));
+            }
+            for (const auto index : plan.topology.order) order.push_back(graph.vertices()[index].value.id);
+            auto edges = rowsJson(graph.arcs(), [&](const CurriculumGraph::Arc& arc) {
+                return Json{{"prereq_course_id", graph.vertices()[arc.tail_vex].value.id},
+                            {"course_id", graph.vertices()[arc.head_vex].value.id}, {"duration_terms", arc.weight}};
+            });
+            return withMeta({{"nodes", std::move(nodes)}, {"edges", std::move(edges)}, {"order", std::move(order)}},
+                            "十字链表", "AOV 拓扑排序", "O(V+E) 拓扑", "O(V+E)", graphMetrics(plan.topology.stats));
+        });
+        post("/curriculum/prerequisites", [this](const Request&, const Actor& actor, const GradeBook&, const Json& body) {
+            requireRole(actor, Role::admin);
+            const auto duration = body.find("duration_terms");
+            std::int64_t terms = 1;
+            if (duration != body.end()) {
+                if (!duration->is_number_integer() ||
+                    (duration->is_number_unsigned() && duration->get<std::uint64_t>() > static_cast<std::uint64_t>(INT64_MAX))) {
+                    throw ApiError(422, "先修时长须为正整数学期。", "duration_terms");
+                }
+                terms = duration->get<std::int64_t>();
+                if (terms <= 0) throw ApiError(422, "先修时长须为正整数学期。", "duration_terms");
+            }
+            const auto saved = store_.addPrerequisite({text(body, "prereq_course_id"), text(body, "course_id"), terms});
+            return withMeta({{"prereq_course_id", saved.prereq_course_id}, {"course_id", saved.course_id}, {"duration_terms", terms}},
+                            "十字链表", "AOV 环检测", "O(V+E) 判环", "O(V+E)", {{"inserted", 1}});
+        });
+        get("/curriculum/dependencies", [](const Request& request, const Actor&, const GradeBook& book) {
+            const auto result = book.courseDependencies(requiredQuery(request, "course_id"));
+            return withMeta({{"prerequisites_dfs", listJson(result.prerequisites_dfs)}, {"prerequisites_bfs", listJson(result.prerequisites_bfs)},
+                             {"unlocks_dfs", listJson(result.unlocks_dfs)}, {"unlocks_bfs", listJson(result.unlocks_bfs)}},
+                            "十字链表", "双向 DFS 与 BFS", "O(V+E)", "O(V)", graphMetrics(result.stats));
+        });
+        get("/curriculum/critical-path", [](const Request&, const Actor&, const GradeBook& book) {
+            const auto plan = book.curriculumCriticalPath();
+            const auto& graph = plan.graph;
+            const auto& schedule = plan.schedule;
+            Json vertices = Json::array(), path = Json::array();
+            for (std::size_t index = 0; index < graph.vertices().size(); ++index) {
+                vertices.push_back({{"course_id", graph.vertices()[index].value.id}, {"ve", schedule.ve[index]},
+                                    {"vl", schedule.vl[index]}, {"slack", schedule.vl[index] - schedule.ve[index]}});
+            }
+            for (auto index : schedule.path) path.push_back(graph.vertices()[index].value.id);
+            auto edges = rowsJson(schedule.activities, [&](const CurriculumGraph::Activity& row) {
+                const auto& arc = graph.arcs()[row.arc];
+                return Json{{"from", graph.vertices()[arc.tail_vex].value.id}, {"to", graph.vertices()[arc.head_vex].value.id},
+                            {"e", row.e}, {"l", row.l}, {"slack", row.slack}, {"critical", row.slack == 0}};
+            });
+            return withMeta({{"vertices", std::move(vertices)}, {"activities", std::move(edges)}, {"path", std::move(path)},
+                             {"minimum_terms", schedule.duration}},
+                            "十字链表", "AOE 关键路径", "O(V+E)", "O(V+E)", graphMetrics(schedule.stats));
+        });
+        get("/curriculum/learning-path", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            const auto target = requiredQuery(request, "target_course_id");
+            LearningPath result;
+            if (const auto student = query(request, "student_id")) {
+                if (actor.role != Role::admin) requireActor(actor, Role::student, *student);
+                result = book.shortestLearningPath(*student, target);
+            } else {
+                ds::SeqList<std::string> completed;
+                const auto slots = request.get_param_value_count("completed");
+                for (std::size_t i = 0; i < slots; ++i) completed.push_back(request.get_param_value("completed", i));
+                result = book.shortestLearningPath(completed, target);
+            }
+            return withMeta({{"path", listJson(result.path)}, {"credits", static_cast<double>(result.credits_hundredths) / 100},
+                             {"outstanding_prerequisites", listJson(result.outstanding_prerequisites)}},
+                            "十字链表", "Dijkstra 单源最短路径", "O(V²+E)", "O(V+E)", graphMetrics(result.stats));
+        });
+    }
+
+    void registerCourseTools() {
+        get("/courses/([^/]+)/outline", [](const Request& request, const Actor&, const GradeBook& book) {
+            const auto outline = book.courseOutline(pathId(request));
+            auto rows = rowsJson(outline.nodes, [](const OutlineEntry& row) {
+                const auto& node = row.node;
+                return Json{{"node_id", node.node_id}, {"parent_id", node.parent_id}, {"title", node.title},
+                            {"hours", node.hours}, {"first_child", row.first_child}, {"next_sibling", row.next_sibling}};
+            });
+            return withMeta({{"nodes", std::move(rows)}, {"preorder", listJson(outline.preorder)}, {"postorder", listJson(outline.postorder)},
+                             {"iterative_preorder", listJson(outline.iterative_preorder)}, {"iterative_postorder", listJson(outline.iterative_postorder)}},
+                            "孩子兄弟树", "先根与后根遍历", "O(n) 遍历", "O(n)", {{"visits", outline.visits}, {"stack_pushes", outline.stack_pushes}});
+        });
+        get("/analytics/grade-matrix", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::admin);
+            const auto flag = query(request, "transpose").value_or("0");
+            if (flag != "0" && flag != "1") throw ApiError(422, "transpose 应为 0 或 1。", "transpose");
+            const auto result = book.gradeSparseMatrix(flag == "1");
+            auto triples = rowsJson(result.matrix.triples(), [](const ds::Triple<int>& item) {
+                return Json{{"row", item.row}, {"col", item.col}, {"value", item.value / 100.0}};
+            });
+            return withMeta({{"rows", listJson(result.rows)}, {"columns", listJson(result.columns)}, {"triples", std::move(triples)},
+                             {"density", result.matrix.density()}, {"transposed", result.transposed},
+                             {"num", listJson(result.num)}, {"cpot", listJson(result.cpot)}},
+                            "三元组顺序表", flag == "1" ? "快速转置" : "压缩成绩矩阵", "O(nu+tu) 转置",
+                            "O(nu+tu) 含结果", {{"steps", result.steps}, {"tu", result.matrix.triples().size()}});
+        });
+        get("/analytics/huffman-tiers", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            const auto id = query(request, "offering_id");
+            if (actor.role != Role::admin) {
+                requireRole(actor, Role::teacher);
+                requireOffering(book, actor, requiredQuery(request, "offering_id"));
+            }
+            const auto result = book.huffmanGradeDecisionTree(id);
+            const auto& tree = result.tree;
+            const auto stats = tree.stats();
+            const auto no_index = ds::HuffmanTree<std::string>::none;
+            Json tiers = Json::array();
+            for (std::size_t i = 0; i < tree.leaves().size(); ++i) {
+                tiers.push_back({{"label", tree.leaves()[i].label}, {"frequency", tree.leaves()[i].weight}, {"depth", tree.depths()[i]}});
+            }
+            auto nodes = rowsJson(tree.nodes(), [&](const auto& node) {
+                return Json{{"weight", node.weight}, {"left", indexJson(node.left, no_index)},
+                            {"right", indexJson(node.right, no_index)}, {"leaf", indexJson(node.leaf, no_index)}};
+            });
+            return withMeta({{"tiers", std::move(tiers)}, {"nodes", std::move(nodes)}, {"root", indexJson(tree.root(), no_index)},
+                             {"wpl", stats.wpl}, {"average_depth", stats.averageDepth()}, {"sequential_average", result.sequential_average}},
+                            "哈夫曼树", "小根堆合并频度", "O(t log t) 建树", "O(t)", {{"comparisons", stats.comparisons}, {"weight", stats.total_weight}});
+        });
+        get("/homeworks/([^/]+)/review-chain", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::teacher);
+            const auto& homework = book.homework(pathId(request));
+            requireOffering(book, actor, homework.offering_id);
+            const auto chain = book.homeworkReviewChain(homework.id);
+            auto rows = rowsJson(chain, [&](const HomeworkReviewLink& link) {
+                auto result = submissionJson(homework, *link.row.submission);
+                result.update(studentJson(link.row.student));
+                result["previous_student_id"] = link.previous_student_id;
+                result["next_student_id"] = link.next_student_id;
+                return result;
+            });
+            return withMeta({{"rows", std::move(rows)}}, "双向链表", "批改前驱与后继", "O(1) 邻接，O(n) 建链", "O(n)", {{"submissions", chain.size()}});
+        });
+        get("/offerings/([^/]+)/roll-call", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireRole(actor, Role::teacher);
+            const auto id = pathId(request);
+            requireOffering(book, actor, id);
+            const auto offset = sizeQuery(request, "offset", 0), step = sizeQuery(request, "step", 1);
+            const auto count = sizeQuery(request, "count", 1);
+            const auto people = book.rollCall(id, offset, count, step);
+            return withMeta({{"students", rowsJson(people, studentJson)}}, "循环链表", "步进轮值点名",
+                            "O(n+轮转次数)", "O(n)", {{"offset", offset}, {"step", step}, {"selected", people.size()}});
+        });
+        get("/notifications/([^/]+)/batches", [](const Request& request, const Actor& actor, const GradeBook& book) {
+            requireStaffQuery(request, actor);
+            const auto& notice = book.notificationForStaff(actor.id, pathId(request));
+            if (notice.message.publisher_id != actor.id) throw ApiError(403, "仅发布人可查看递送详情。");
+            return batchesJson(notificationBatches(notice));
         });
     }
 
@@ -416,7 +747,7 @@ private:
             if (actor.role == Role::admin) {
                 return rowsJson(book.roster(id), [](const GradeRow& row) { return studentJson(row.student); });
             }
-            std::vector<GradeRow> rows;
+            ds::SeqList<GradeRow> rows;
             if (action == "rank") rows = book.rank(id);
             else if (action == "score-query") rows = book.findTotal(id, inputScore(Json(requiredQuery(request, "total")), "total"));
             else rows = book.roster(id);
@@ -444,7 +775,15 @@ private:
             const auto student_id = text(body, "student_id");
             book.student(student_id);
             const GradeChanges changes{scoreChange(body, "regular"), scoreChange(body, "total")};
-            return gradeJson(store_.record(offering_id, student_id, actor.id, changes));
+            const std::lock_guard<std::mutex> lock(history_mutex_);
+            auto edit = store_.recordWithRevision(offering_id, student_id, actor.id, changes);
+            const auto response = gradeJson(*edit.after);
+            if (!(edit.before == edit.after)) {
+                GradeBatch batch;
+                batch.push_back(std::move(edit));
+                histories_[{actor.id, offering_id}].remember(std::move(batch));
+            }
+            return response;
         });
     }
 
@@ -538,8 +877,8 @@ private:
             auto result = studentJson(book.student(id));
             const auto gpa = book.projectGpa(id);
             result["gpa"] = hundredths(gpa.hundredths);
-            result["missing_credits"] = gpa.missing_credit_courses;
-            result["records"] = rowsJson(book.studentRecords(id, staff), recordJson);
+            result["missing_credits"] = listJson(gpa.missing_credit_courses);
+            result["records"] = rowsJson(book.studentTimeline(id, staff), recordJson);
             return result;
         });
         post("/profile-records", [this](const Request&, const Actor& actor, const GradeBook&, const Json& body) {
@@ -565,7 +904,7 @@ private:
                 result["rank"] = nullable(row.rank);
                 if (!row.gpa.hundredths) {
                     result["reason"] = row.gpa.missing_credit_courses.empty() ? "no_grades" : "missing_credits";
-                    result["missing_credits"] = row.gpa.missing_credit_courses;
+                    result["missing_credits"] = listJson(row.gpa.missing_credit_courses);
                 }
                 return result;
             });
@@ -597,8 +936,13 @@ private:
         });
         post("/questions", [this](const Request&, const Actor& actor, const GradeBook&, const Json& body) {
             requireActor(actor, Role::student, text(body, "student_id"));
-            return questionJson(store_.askQuestion({newId("Q-"), text(body, "offering_id"), actor.id,
-                text(body, "title"), text(body, "body"), beijingTimeNow(), std::nullopt}));
+            const auto urgent = body.find("urgent");
+            if (urgent != body.end() && !urgent->is_boolean()) throw ApiError(422, "加急须为布尔字段。", "urgent");
+            const bool priority = urgent != body.end() && urgent->get<bool>();
+            auto result = questionJson(store_.askQuestion({newId("Q-"), text(body, "offering_id"), actor.id,
+                text(body, "title"), text(body, "body"), beijingTimeNow(), std::nullopt, priority}));
+            return urgent != body.end() ? withMeta(std::move(result), "双端队列", priority ? "队首插入" : "队尾插入",
+                "O(1) 队列操作", "O(n)", {{"urgent", priority}}) : result;
         });
         post("/questions/([^/]+)/answer", [this](const Request& request, const Actor& actor, const GradeBook&, const Json& body) {
             requireActor(actor, Role::teacher, text(body, "teacher_id"));
@@ -610,7 +954,7 @@ private:
                 requireActor(actor, Role::teacher, requiredQuery(request, "teacher_id"));
                 return rowsJson(book.tutoringForTeacher(offering, actor.id), [](const TutoringSession& row) {
                     auto result = tutoringJson(row.overview);
-                    result["student_ids"] = row.student_ids;
+                    result["student_ids"] = listJson(row.student_ids);
                     return result;
                 });
             }
@@ -629,13 +973,15 @@ private:
                 !std::all_of(participants->begin(), participants->end(), [](const Json& id) { return id.is_string(); })) {
                 throw ApiError(422, "请选择至少一名参与学生。", "student_ids");
             }
+            ds::SeqList<std::string> student_ids;
+            for (const auto& id : *participants) student_ids.push_back(id.get<std::string>());
             const auto saved = store_.addTutoring({
                 {text(body, "tutoring_id"), requiredQuery(request, "offering_id"), actor.id,
                  {text(body, "date"), text(body, "topic"), text(body, "summary")}},
-                participants->get<std::vector<std::string>>()
+                std::move(student_ids)
             });
             auto result = tutoringJson(saved.overview);
-            result["student_ids"] = saved.student_ids;
+            result["student_ids"] = listJson(saved.student_ids);
             return result;
         });
     }
@@ -687,7 +1033,9 @@ private:
             requireActor(actor, Role::admin, text(body, "staff_id"));
             const auto notice = store_.publishNotification({newId("N-"), actor.id, text(body, "unit"), text(body, "title"),
                 text(body, "body"), beijingTimeNow(), noticeTarget(body)});
-            return noticeJson(notice.message);
+            auto result = noticeJson(notice.message);
+            result.update(batchesJson(notice.batches));
+            return result;
         });
         get("/notifications", [](const Request& request, const Actor& actor, const GradeBook& book) {
             requireStaffQuery(request, actor);

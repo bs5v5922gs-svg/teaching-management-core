@@ -1,8 +1,8 @@
 #include "teaching/csv_store.hpp"
 #include "beijing_time.hpp"
 
+#include <charconv>
 #include <iostream>
-#include <map>
 #include <stdexcept>
 #include <string_view>
 
@@ -57,6 +57,21 @@ void usage(std::ostream& output) {
   teaching DATA_DIR notice-open NOTICE_ID (teacher|student) PERSON_ID
   teaching DATA_DIR notice-mail NOTICE_ID (teacher|student) PERSON_ID
   teaching DATA_DIR notice-deliveries STAFF_ID NOTICE_ID
+  teaching DATA_DIR prereq-add PREREQ COURSE [TERMS]
+  teaching DATA_DIR prereq-deps COURSE
+  teaching DATA_DIR topo-sort
+  teaching DATA_DIR critical-path
+  teaching DATA_DIR learning-path STUDENT TARGET
+  teaching DATA_DIR learning-path --completed TARGET [COURSE ...]
+  teaching DATA_DIR formula-set OFFERING TEACHER EXPRESSION
+  teaching DATA_DIR formula-preview OFFERING TEACHER [STUDENT=SCORE ...]
+  teaching DATA_DIR formula-apply OFFERING TEACHER [STUDENT=SCORE ...]
+  teaching DATA_DIR grade-range OFFERING LOW HIGH
+  teaching DATA_DIR merge-offerings FIRST SECOND [--total]
+  teaching DATA_DIR grade-matrix [--transpose]
+  teaching DATA_DIR huffman-tiers [OFFERING]
+  teaching DATA_DIR course-outline COURSE [--iterative]
+  teaching DATA_DIR roll-call OFFERING STEP COUNT [OFFSET]
 
 Use - to clear a score. Omit a flag to keep that score unchanged.
 Attendance status: present, late, absent, excused.
@@ -88,7 +103,7 @@ void printGrade(const std::optional<Grade>& grade) {
     }
 }
 
-void printRows(const std::vector<GradeRow>& rows) {
+void printRows(const ds::SeqList<GradeRow>& rows) {
     std::cout << "Student ID\tName\tRegular\tTotal\tRecorded by\n";
     for (const auto& row : rows) {
         std::cout << row.student.id << '\t' << row.student.name << '\t';
@@ -148,7 +163,7 @@ void printClassAttendance(const GradeBook& book, const std::string& lesson_id) {
     printLesson(book.lesson(lesson_id));
     std::cout << "Student ID\tName\tStatus\tRecorded by\n";
 
-    std::map<std::string_view, std::size_t> counts;
+    ds::AvlMap<std::string_view, std::size_t> counts;
     for (const auto& row : book.attendanceForLesson(lesson_id)) {
         const auto status = displayAttendance(row.attendance);
         ++counts[status];
@@ -330,7 +345,7 @@ void printQuestion(const Question& row) {
     std::cout << '\n';
 }
 
-void printQuestions(const std::vector<Question>& rows) {
+void printQuestions(const ds::SeqList<Question>& rows) {
     printQuestionHeader();
     for (const auto& row : rows) {
         printQuestion(row);
@@ -410,7 +425,7 @@ EvaluationScope parseEvaluationScope(std::string_view flag, const std::string& i
     throw std::invalid_argument("evaluation scope must be --offering or --course");
 }
 
-void printEvaluations(const std::vector<TeacherEvaluation>& rows) {
+void printEvaluations(const ds::SeqList<TeacherEvaluation>& rows) {
     std::cout << "Offering\tTeacher ID\tStudent ID\tScore\tUpdated at\tComment\n";
     for (const auto& row : rows) {
         std::cout << row.offering_id << '\t' << row.teacher_id << '\t' << row.student_id << '\t'
@@ -601,6 +616,167 @@ GradeChanges parseChanges(int argc, char* argv[]) {
     return changes;
 }
 
+template<class Integer>
+Integer parseInteger(std::string_view text, const char* field) {
+    Integer value{};
+    const auto* end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::invalid_argument(std::string("invalid ") + field);
+    return value;
+}
+
+void printIdList(const char* label, const ds::SeqList<std::string>& values) {
+    std::cout << label;
+    for (const auto& value : values) std::cout << '\t' << value;
+    std::cout << '\n';
+}
+
+ExamScores parseExamScores(int argc, char* argv[], int first) {
+    ExamScores scores;
+    for (int i = first; i < argc; ++i) {
+        const std::string input = argv[i];
+        const auto equals = input.find('=');
+        if (!equals || equals == std::string::npos) throw std::invalid_argument("用 STUDENT_ID=SCORE 填写期末分。");
+        if (!scores.try_emplace(input.substr(0, equals), Score::parse(input.substr(equals + 1))).second) {
+            throw std::invalid_argument("期末分含重复学号。");
+        }
+    }
+    return scores;
+}
+
+void printFormulaResults(const FormulaPreview& preview) {
+    printIdList("RPN", preview.postfix);
+    std::cout << "Steps\t" << preview.steps << '\n';
+    for (const auto& row : preview.rows) {
+        std::cout << row.student.id << '\t' << (row.result ? row.result->format() : "-") << '\t' << row.missing << '\n';
+    }
+}
+
+bool runAcademicWrite(const CsvStore& store, std::string_view command, int argc, char* argv[]) {
+    if (command == "prereq-add") {
+        if (argc != 5 && argc != 6) throw std::invalid_argument("prereq-add PREREQ COURSE [TERMS]");
+        const auto edge = store.addPrerequisite({argv[3], argv[4], argc == 6 ? parseInteger<std::int64_t>(argv[5], "terms") : 1});
+        std::cout << edge.prereq_course_id << '\t' << edge.course_id << '\t' << edge.duration_terms << '\n';
+    } else if (command == "formula-set") {
+        if (argc != 6) throw std::invalid_argument("formula-set OFFERING TEACHER EXPRESSION");
+        const auto formula = store.setFormula({argv[3], argv[5], argv[4], beijingTimeNow()});
+        std::cout << formula.offering_id << '\t' << formula.expression << '\n';
+    } else if (command == "formula-apply") {
+        if (argc < 5) throw std::invalid_argument("formula-apply OFFERING TEACHER [STUDENT=SCORE ...]");
+        const auto result = store.applyFormula(argv[3], argv[4], parseExamScores(argc, argv, 5));
+        printFormulaResults(result.preview);
+        std::cout << "Updated\t" << result.edits.size() << '\n';
+    } else return false;
+    return true;
+}
+
+bool runAcademicRead(const CsvStore& store, std::string_view command, int argc, char* argv[]) {
+    const auto requireArgs = [&](int expected) {
+        if (argc != expected) throw std::invalid_argument("incorrect argument count; run teaching --help");
+    };
+    if (command == "prereq-deps") {
+        requireArgs(4);
+        const auto deps = store.load().courseDependencies(argv[3]);
+        printIdList("Prerequisites DFS", deps.prerequisites_dfs);
+        printIdList("Prerequisites BFS", deps.prerequisites_bfs);
+        printIdList("Unlocks DFS", deps.unlocks_dfs);
+        printIdList("Unlocks BFS", deps.unlocks_bfs);
+    } else if (command == "topo-sort") {
+        requireArgs(3);
+        const auto plan = store.load().curriculumTopologicalPlan();
+        for (auto index : plan.topology.order) {
+            std::cout << plan.topology.layers[index] + 1 << '\t' << plan.graph.vertices()[index].value.id << '\n';
+        }
+    } else if (command == "critical-path") {
+        requireArgs(3);
+        const auto plan = store.load().curriculumCriticalPath();
+        std::cout << "Minimum terms\t" << plan.schedule.duration << '\n';
+        ds::SeqList<std::string> chain;
+        for (const auto index : plan.schedule.path) chain.push_back(plan.graph.vertices()[index].value.id);
+        printIdList("Path", chain);
+        std::cout << "Course\tve\tvl\n";
+        for (std::size_t i = 0; i < plan.graph.vertices().size(); ++i) {
+            std::cout << plan.graph.vertices()[i].value.id << '\t' << plan.schedule.ve[i] << '\t' << plan.schedule.vl[i] << '\n';
+        }
+        std::cout << "From\tTo\te\tl\tSlack\n";
+        for (const auto& row : plan.schedule.activities) {
+            const auto& arc = plan.graph.arcs()[row.arc];
+            std::cout << plan.graph.vertices()[arc.tail_vex].value.id << '\t' << plan.graph.vertices()[arc.head_vex].value.id
+                      << '\t' << row.e << '\t' << row.l << '\t' << row.slack << '\n';
+        }
+    } else if (command == "learning-path") {
+        if (argc < 5) throw std::invalid_argument("learning-path STUDENT TARGET 或 learning-path --completed TARGET [COURSE ...]");
+        const auto book = store.load();
+        const auto path = std::string_view(argv[3]) == "--completed"
+            ? book.shortestLearningPath(ds::SeqList<std::string>(argv + 5, argv + argc), argv[4])
+            : (requireArgs(5), book.shortestLearningPath(argv[3], argv[4]));
+        printIdList("Path", path.path);
+        std::cout << "Credits\t" << path.credits_hundredths / 100.0 << '\n';
+        printIdList("Outstanding prerequisites", path.outstanding_prerequisites);
+    } else if (command == "formula-preview") {
+        if (argc < 5) throw std::invalid_argument("formula-preview OFFERING TEACHER [STUDENT=SCORE ...]");
+        const auto preview = store.load().previewFormula(argv[3], argv[4], parseExamScores(argc, argv, 5));
+        printFormulaResults(preview);
+    } else if (command == "grade-range") {
+        requireArgs(6);
+        const auto result = store.load().gradeRange(argv[3], Score::parse(argv[4]), Score::parse(argv[5]));
+        printRows(result.rows);
+        std::cout << "AVL\t" << result.build.height << '\t' << result.query.comparisons << '\t'
+                  << result.build.left_rotations << '\t' << result.build.right_rotations << '\n';
+    } else if (command == "merge-offerings") {
+        if (argc != 5 && (argc != 6 || std::string_view(argv[5]) != "--total")) {
+            throw std::invalid_argument("merge-offerings FIRST SECOND [--total]");
+        }
+        const auto result = store.load().mergeOfferingGrades(argv[3], argv[4], argc == 6);
+        std::cout << "Offering\tStudent\tName\tRegular\tTotal\tRecorded by\n";
+        for (const auto& row : result.rows) {
+            std::cout << row.offering_id << '\t' << row.row.student.id << '\t' << row.row.student.name << '\t';
+            printGrade(row.row.grade);
+        }
+        std::cout << "Merge comparisons\t" << result.comparisons << '\n';
+    } else if (command == "grade-matrix") {
+        if (argc != 3 && (argc != 4 || std::string_view(argv[3]) != "--transpose")) {
+            throw std::invalid_argument("grade-matrix [--transpose]");
+        }
+        const auto result = store.load().gradeSparseMatrix(argc == 4);
+        std::cout << "Rows\t" << result.matrix.rows() << "\tColumns\t" << result.matrix.columns()
+                  << "\tDensity\t" << result.matrix.density() << "\tSteps\t" << result.steps << '\n';
+        for (const auto& item : result.matrix.triples()) {
+            std::cout << result.rows[item.row] << '\t' << result.columns[item.col] << '\t' << item.value / 100.0 << '\n';
+        }
+        for (std::size_t i = 0; i < result.num.size(); ++i) {
+            std::cout << "Column\t" << i << "\tnum\t" << result.num[i] << "\tcpot\t" << result.cpot[i] << '\n';
+        }
+    } else if (command == "huffman-tiers") {
+        if (argc > 4) throw std::invalid_argument("huffman-tiers [OFFERING]");
+        const auto result = store.load().huffmanGradeDecisionTree(argc == 4 ? std::optional<std::string>(argv[3]) : std::nullopt);
+        const auto stats = result.tree.stats();
+        std::cout << "WPL\t" << stats.wpl << "\tAverage\t" << stats.averageDepth()
+                  << "\tSequential\t" << result.sequential_average << '\n';
+        for (std::size_t i = 0; i < result.tree.leaves().size(); ++i) {
+            const auto& leaf = result.tree.leaves()[i];
+            std::cout << leaf.label << '\t' << leaf.weight << '\t' << result.tree.depths()[i] << '\n';
+        }
+    } else if (command == "course-outline") {
+        if (argc != 4 && (argc != 5 || std::string_view(argv[4]) != "--iterative")) {
+            throw std::invalid_argument("course-outline COURSE [--iterative]");
+        }
+        const auto outline = store.load().courseOutline(argv[3]);
+        printIdList("DLR", argc == 5 ? outline.iterative_preorder : outline.preorder);
+        printIdList("LDR", argc == 5 ? outline.iterative_postorder : outline.postorder);
+        for (const auto& row : outline.nodes) {
+            std::cout << row.node.node_id << '\t' << row.node.title << '\t' << row.node.hours
+                      << '\t' << row.first_child << '\t' << row.next_sibling << '\n';
+        }
+    } else if (command == "roll-call") {
+        if (argc != 6 && argc != 7) throw std::invalid_argument("roll-call OFFERING STEP COUNT [OFFSET]");
+        auto students = store.load().rollCall(argv[3], argc == 7 ? parseInteger<std::size_t>(argv[6], "offset") : 0,
+            parseInteger<std::size_t>(argv[5], "count"), parseInteger<std::size_t>(argv[4], "step"));
+        for (const auto& student : students) std::cout << student.id << '\t' << student.name << '\n';
+    } else return false;
+    return true;
+}
+
 // 查询命令使用一次加载得到的成绩簿，结果由命令行层负责展示。
 void runRead(const CsvStore& store, std::string_view command, int argc, char* argv[]) {
     if (argc != (command == "score" ? 5 : 4)) {
@@ -739,14 +915,14 @@ int main(int argc, char* argv[]) {
                 throw std::invalid_argument("tutoring-add requires an offering, ID, teacher, date, topic, summary and students");
             }
             const auto saved = store.addTutoring({{argv[4], argv[3], argv[5], {argv[6], argv[7], argv[8]}},
-                                                    std::vector<std::string>(argv + 9, argv + argc)});
+                                                    ds::SeqList<std::string>(argv + 9, argv + argc)});
             std::cout << "Saved\t" << saved.overview.id << '\t' << saved.student_ids.size() << '\n';
         } else if (command == "tutoring-edit") {
             if (argc < 9) {
                 throw std::invalid_argument("tutoring-edit requires an ID, teacher, date, topic, summary and students");
             }
             const auto saved = store.editTutoring(argv[3], argv[4], {argv[5], argv[6], argv[7]},
-                                                  std::vector<std::string>(argv + 8, argv + argc));
+                                                  ds::SeqList<std::string>(argv + 8, argv + argc));
             std::cout << "Saved\t" << saved.overview.id << '\t' << saved.student_ids.size() << '\n';
         } else if (command == "question" || command == "questions" || command == "student-questions" ||
                    command == "tutoring" || command == "student-tutoring") {
@@ -768,7 +944,8 @@ int main(int argc, char* argv[]) {
         } else if (command == "notice-preview" || command == "notice-publish" || command == "notice-inbox" ||
                    command == "notice-open" || command == "notice-mail" || command == "notice-deliveries") {
             runNoticeCommand(store, command, argc, argv);
-        } else {
+        } else if (!runAcademicWrite(store, command, argc, argv) &&
+                   !runAcademicRead(store, command, argc, argv)) {
             runRead(store, command, argc, argv);
         }
     } catch (const std::exception& error) {

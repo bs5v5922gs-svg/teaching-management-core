@@ -1,9 +1,10 @@
 #pragma once
 
+#include "teaching/ds/seq_list.hpp"
+
 #include <cstddef>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace teaching::detail {
 
@@ -22,12 +23,32 @@ auto lowerBound(Container& values, Before before) {
         }
     }
     using Difference = decltype(values.end() - values.begin());
-    return values.begin() + static_cast<Difference>(first);
+    return first == 0 ? values.begin() : values.begin() + static_cast<Difference>(first);
+}
+
+struct MergeStats { std::size_t comparisons = 0, emitted = 0; };
+
+// 相同键保持左表在前，两个下标各只前进一次。
+template<class T, class Less>
+ds::SeqList<T> mergeSortedLists(const ds::SeqList<T>& left, const ds::SeqList<T>& right,
+                               Less less, MergeStats& stats) {
+    ds::SeqList<T> result;
+    result.reserve(left.size() + right.size());
+    std::size_t i = 0, j = 0;
+    while (i < left.size() && j < right.size()) {
+        ++stats.comparisons;
+        if (less(right[j], left[i])) result.push_back(right[j++]);
+        else result.push_back(left[i++]);
+    }
+    while (i < left.size()) result.push_back(left[i++]);
+    while (j < right.size()) result.push_back(right[j++]);
+    stats.emitted += result.size();
+    return result;
 }
 
 // 递归排序半开区间 [first, last)，再将两个有序子区间合并到缓冲区。
 template <class T, class Less>
-void mergeSortRange(std::vector<T>& values, std::vector<T>& buffer,
+void mergeSortRange(ds::SeqList<T>& values, ds::SeqList<T>& buffer,
                     std::size_t first, std::size_t last, const Less& less) {
     if (last - first < 2) {
         return;
@@ -53,8 +74,8 @@ void mergeSortRange(std::vector<T>& values, std::vector<T>& buffer,
 
 // 稳定归并排序，时间 O(n log n)，各层递归共用一份 O(n) 的缓冲区。
 template <class T, class Less>
-void mergeSort(std::vector<T>& values, Less less) {
-    std::vector<T> buffer(values.size());
+void mergeSort(ds::SeqList<T>& values, Less less) {
+    ds::SeqList<T> buffer(values.size());
     mergeSortRange(values, buffer, 0, values.size(), less);
 }
 
@@ -96,7 +117,7 @@ private:
     }
 
     std::string_view pattern_;
-    std::vector<std::size_t> prefix_;
+    ds::SeqList<std::size_t> prefix_;
 };
 
 }  // namespace teaching::detail

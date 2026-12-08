@@ -1,5 +1,7 @@
 #include "teaching/csv_store.hpp"
 
+#include <charconv>
+
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
@@ -8,7 +10,6 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
-#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -22,7 +23,7 @@ namespace teaching {
 namespace {
 
 using Path = std::filesystem::path;
-using Row = std::vector<std::string>;
+using Row = ds::SeqList<std::string>;
 const Row grade_header{"offering_id", "student_id", "regular", "total", "recorded_by"};
 const Row lesson_header{"lesson_id", "offering_id", "teacher_id", "date", "topic"};
 const Row attendance_header{"lesson_id", "student_id", "status", "recorded_by"};
@@ -31,8 +32,13 @@ const Row submission_header{"homework_id", "student_id", "kind", "content", "sub
                             "score", "feedback", "reviewed_by"};
 const Row student_record_header{"record_id", "student_id", "kind", "date", "title", "description",
                                 "offering_id", "severity", "recorded_by"};
-const Row question_header{"question_id", "offering_id", "student_id", "title", "body", "submitted_at",
+const Row legacy_question_header{"question_id", "offering_id", "student_id", "title", "body", "submitted_at",
                           "answer_teacher_id", "answer_body", "answer_updated_at"};
+const Row question_header{"question_id", "offering_id", "student_id", "title", "body", "submitted_at",
+                         "answer_teacher_id", "answer_body", "answer_updated_at", "urgent"};
+const Row prerequisite_header{"prereq_course_id", "course_id", "duration_terms"};
+const Row formula_header{"offering_id", "expression", "updated_by", "updated_at"};
+const Row outline_header{"course_id", "node_id", "parent_id", "title", "hours"};
 const Row tutoring_header{"tutoring_id", "offering_id", "teacher_id", "date", "topic", "summary", "student_id"};
 const Row legacy_evaluation_header{"offering_id", "teacher_id", "student_id", "score", "comment", "updated_at"};
 const Row evaluation_header{"offering_id", "teacher_id", "student_id", "score", "comment", "updated_at", "score_scale"};
@@ -132,7 +138,7 @@ private:
     int descriptor_;
 };
 
-std::vector<Row> parseCsv(std::istream& stream, const Path& path) {
+ds::SeqList<Row> parseCsv(std::istream& stream, const Path& path) {
     const std::string contents{std::istreambuf_iterator<char>(stream), {}};
     std::string_view input(contents);
     // 跳过可选的 UTF-8 BOM，避免它成为表头的一部分。
@@ -145,7 +151,7 @@ std::vector<Row> parseCsv(std::istream& stream, const Path& path) {
     Field state = Field::start;
     Row row;
     std::string field;
-    std::vector<Row> rows;
+    ds::SeqList<Row> rows;
     const auto finishField = [&] {
         row.push_back(std::move(field));
         field.clear();
@@ -200,13 +206,13 @@ std::vector<Row> parseCsv(std::istream& stream, const Path& path) {
 }
 
 template <class T, class Decode>
-std::vector<T> decodeRows(std::istream& input, const Path& path, const Row& header, Decode decode,
+ds::SeqList<T> decodeRows(std::istream& input, const Path& path, const Row& header, Decode decode,
                           const Row& legacy_header = {}) {
     const auto rows = parseCsv(input, path);
     if (rows.empty() || (rows.front() != header && rows.front() != legacy_header)) {
         throw std::runtime_error(path.string() + ": unexpected CSV header");
     }
-    std::vector<T> result;
+    ds::SeqList<T> result;
     for (std::size_t index = 1; index < rows.size(); ++index) {
         try {
             if (rows[index].size() != rows.front().size()) {
@@ -222,7 +228,7 @@ std::vector<T> decodeRows(std::istream& input, const Path& path, const Row& head
 }
 
 template <class T, class Decode>
-std::vector<T> readRows(const Path& path, const Row& header, Decode decode, bool optional = false,
+ds::SeqList<T> readRows(const Path& path, const Row& header, Decode decode, bool optional = false,
                         const Row& legacy_header = {}) {
     if (optional && !std::filesystem::exists(path)) {
         return {};
@@ -294,7 +300,7 @@ void appendRow(std::string& output, const Row& row) {
 }
 
 template <class T, class Encode>
-std::string encodeRows(const Row& header, const std::vector<T>& rows, Encode encode) {
+std::string encodeRows(const Row& header, const ds::SeqList<T>& rows, Encode encode) {
     std::string content;
     appendRow(content, header);
     for (const auto& row : rows) {
@@ -304,7 +310,7 @@ std::string encodeRows(const Row& header, const std::vector<T>& rows, Encode enc
 }
 
 template <class T, class Encode>
-void writeRows(const Path& path, const Row& header, const std::vector<T>& rows, Encode encode) {
+void writeRows(const Path& path, const Row& header, const ds::SeqList<T>& rows, Encode encode) {
     TemporaryFile(path).replace(path, encodeRows(header, rows, encode));
 }
 
@@ -338,24 +344,26 @@ Question decodeQuestion(const Row& row) {
     if (!row[6].empty() || !row[7].empty() || !row[8].empty()) {
         answer = QuestionAnswer{row[6], row[7], row[8]};
     }
-    return {row[0], row[1], row[2], row[3], row[4], row[5], std::move(answer)};
+    const bool extended = row.size() == question_header.size();
+    if (extended && row[9] != "0" && row[9] != "1") throw std::invalid_argument("urgent must be 0 or 1");
+    return {row[0], row[1], row[2], row[3], row[4], row[5], std::move(answer), extended && row[9] == "1"};
 }
 
 Row encodeQuestion(const Question& row) {
     return {row.id, row.offering_id, row.student_id, row.title, row.body, row.submitted_at,
             row.answer ? row.answer->teacher_id : "", row.answer ? row.answer->body : "",
-            row.answer ? row.answer->updated_at : ""};
+            row.answer ? row.answer->updated_at : "", row.urgent ? "1" : "0"};
 }
 
-std::vector<TutoringSession> readTutoring(const Path& path) {
+ds::SeqList<TutoringSession> readTutoring(const Path& path) {
     auto participants = readRows<TutoringSession>(path, tutoring_header, [](const Row& row) {
         return TutoringSession{{row[0], row[1], row[2], {row[3], row[4], row[5]}}, {row[6]}};
     }, true);
     const auto metadata = [](const TutoringOverview& row) {
         return std::tie(row.offering_id, row.teacher_id, row.details.date, row.details.topic, row.details.summary);
     };
-    std::map<std::string, std::size_t> positions;
-    std::vector<TutoringSession> sessions;
+    ds::AvlMap<std::string, std::size_t> positions;
+    ds::SeqList<TutoringSession> sessions;
     for (auto& row : participants) {
         const auto [position, inserted] = positions.try_emplace(row.overview.id, sessions.size());
         if (inserted) {
@@ -371,7 +379,7 @@ std::vector<TutoringSession> readTutoring(const Path& path) {
     return sessions;
 }
 
-void writeTutoring(const Path& path, const std::vector<TutoringSession>& sessions) {
+void writeTutoring(const Path& path, const ds::SeqList<TutoringSession>& sessions) {
     // 同一次辅导按参与人展开为多行，原子替换整个文件可一次保存完整名单。
     std::string content;
     appendRow(content, tutoring_header);
@@ -385,7 +393,7 @@ void writeTutoring(const Path& path, const std::vector<TutoringSession>& session
     TemporaryFile(path).replace(path, content);
 }
 
-std::vector<Notification> readNotifications(const Path& path) {
+ds::SeqList<Notification> readNotifications(const Path& path) {
     auto deliveries = readRows<Notification>(path, notification_header, [](const Row& row) {
         return Notification{{row[0], row[1], row[2], row[3], row[4], row[5],
                              {row[6], parseNotificationAudience(row[7])}},
@@ -395,8 +403,8 @@ std::vector<Notification> readNotifications(const Path& path) {
         return std::tie(row.publisher_id, row.publishing_unit, row.title, row.body, row.published_at,
                         row.target.offering_id, row.target.audience);
     };
-    std::map<std::string, std::size_t> positions;
-    std::vector<Notification> notices;
+    ds::AvlMap<std::string, std::size_t> positions;
+    ds::SeqList<Notification> notices;
     for (auto& row : deliveries) {
         const auto [position, inserted] = positions.try_emplace(row.message.id, notices.size());
         if (inserted) {
@@ -413,7 +421,7 @@ std::vector<Notification> readNotifications(const Path& path) {
     return notices;
 }
 
-void writeNotifications(const Path& path, const std::vector<Notification>& notices) {
+void writeNotifications(const Path& path, const ds::SeqList<Notification>& notices) {
     // 通知正文、收件名单和已读记录共用一个文件，发布时原子保存整个快照。
     std::string content;
     appendRow(content, notification_header);
@@ -480,7 +488,29 @@ GradeBook readBook(const Path& directory, const PendingReview* pending = nullptr
     data.profile_staff = readRows<Person>(directory / "profile_staff.csv", {"staff_id", "name"}, person, true);
     data.student_records = readRows<StudentRecord>(directory / "student_records.csv", student_record_header,
                                                    decodeStudentRecord, true);
-    data.questions = readRows<Question>(directory / "questions.csv", question_header, decodeQuestion, true);
+    data.questions = readRows<Question>(directory / "questions.csv", question_header, decodeQuestion, true, legacy_question_header);
+    data.prerequisites = readRows<CoursePrerequisite>(directory / "prerequisites.csv", prerequisite_header, [](const Row& row) {
+        std::int64_t terms = 1;
+        if (!row[2].empty()) {
+            const auto* end = row[2].data() + row[2].size();
+            const auto parsed = std::from_chars(row[2].data(), end, terms);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || terms <= 0) {
+                throw std::invalid_argument("duration_terms must be a positive integer");
+            }
+        }
+        return CoursePrerequisite{row[0], row[1], terms};
+    }, true);
+    data.grade_formulas = readRows<GradeFormula>(directory / "grade_formulas.csv", formula_header, [](const Row& row) {
+        return GradeFormula{row[0], row[1], row[2], row[3]};
+    }, true);
+    data.course_outline = readRows<CourseOutlineNode>(directory / "course_outline.csv", outline_header, [](const Row& row) {
+        std::size_t end = 0;
+        double hours;
+        try { hours = std::stod(row[4], &end); }
+        catch (const std::out_of_range&) { throw std::invalid_argument("outline hours are out of range"); }
+        if (end != row[4].size()) throw std::invalid_argument("outline hours must be numeric");
+        return CourseOutlineNode{row[0], row[1], row[2], row[3], hours};
+    }, true);
     data.tutoring = readTutoring(directory / "tutoring.csv");
     data.teacher_evaluations = readRows<TeacherEvaluation>(
         directory / "teacher_evaluations.csv", evaluation_header, [](const Row& row) {
@@ -558,12 +588,60 @@ GradeBook CsvStore::load() const {
 
 Grade CsvStore::record(const std::string& offering_id, const std::string& student_id,
                        const std::string& teacher_id, const GradeChanges& changes) const {
-    // 加锁后再读最新成绩，直到替换文件才释放锁，避免并发录入相互覆盖。
+    return std::move(*recordWithRevision(offering_id, student_id, teacher_id, changes).after);
+}
+
+GradeRevision CsvStore::recordWithRevision(const std::string& offering_id, const std::string& student_id,
+                                           const std::string& teacher_id, const GradeChanges& changes) const {
+    // 快照与成绩修改在同一个文件锁内，防止撤销覆盖其他进程的写入。
     const FileLock lock(directory_ / ".grades.lock");
     auto book = readLockedBook(directory_);
-    auto updated = book.record(offering_id, student_id, teacher_id, changes);
+    GradeRevision revision{student_id, book.gradeForStudent(offering_id, student_id), std::nullopt};
+    revision.after = book.record(offering_id, student_id, teacher_id, changes);
     writeRows(directory_ / "grades.csv", grade_header, book.grades(), encodeGrade);
-    return updated;
+    return revision;
+}
+
+GradeFormula CsvStore::setFormula(GradeFormula formula) const {
+    const FileLock lock(directory_ / ".grades.lock");
+    auto book = readLockedBook(directory_);
+    auto saved = book.setFormula(std::move(formula));
+    writeRows(directory_ / "grade_formulas.csv", formula_header, book.data_.grade_formulas, [](const GradeFormula& row) {
+        return Row{row.offering_id, row.expression, row.updated_by, row.updated_at};
+    });
+    return saved;
+}
+
+FormulaApplication CsvStore::applyFormula(const std::string& id, const std::string& teacher, const ExamScores& exams,
+                                          const std::optional<std::string>& expected_expression) const {
+    const FileLock lock(directory_ / ".grades.lock");
+    auto book = readLockedBook(directory_);
+    if (expected_expression) {
+        const auto current = book.gradeFormula(id, teacher);
+        if (!current || current->expression != *expected_expression) {
+            throw std::invalid_argument("已保存公式发生变化，请重新试算。");
+        }
+    }
+    auto result = book.applyFormula(id, teacher, exams);
+    if (!result.edits.empty()) writeRows(directory_ / "grades.csv", grade_header, book.grades(), encodeGrade);
+    return result;
+}
+
+void CsvStore::restoreGrades(const std::string& id, const std::string& teacher, const GradeBatch& edits, bool redo) const {
+    const FileLock lock(directory_ / ".grades.lock");
+    auto book = readLockedBook(directory_);
+    book.restoreGrades(id, teacher, edits, redo);
+    if (!edits.empty()) writeRows(directory_ / "grades.csv", grade_header, book.grades(), encodeGrade);
+}
+
+CoursePrerequisite CsvStore::addPrerequisite(CoursePrerequisite prerequisite) const {
+    const FileLock lock(directory_ / ".grades.lock");
+    auto book = readLockedBook(directory_);
+    auto saved = book.addPrerequisite(std::move(prerequisite));
+    writeRows(directory_ / "prerequisites.csv", prerequisite_header, book.data_.prerequisites, [](const CoursePrerequisite& row) {
+        return Row{row.prereq_course_id, row.course_id, std::to_string(row.duration_terms)};
+    });
+    return saved;
 }
 
 Lesson CsvStore::addLesson(Lesson lesson) const {
@@ -660,7 +738,7 @@ TutoringSession CsvStore::addTutoring(TutoringSession session) const {
 }
 
 TutoringSession CsvStore::editTutoring(const std::string& id, const std::string& teacher_id,
-                                       TutoringDetails details, std::vector<std::string> student_ids) const {
+                                       TutoringDetails details, ds::SeqList<std::string> student_ids) const {
     const FileLock lock(directory_ / ".grades.lock");
     auto book = readLockedBook(directory_);
     auto saved = book.editTutoring(id, teacher_id, std::move(details), std::move(student_ids));
